@@ -1,7 +1,7 @@
 // ==========================================
 // ตั้งค่าลิงก์ Google Apps Script Web App URL
 // ==========================================
-const API_URL = 'https://script.google.com/macros/s/AKfycbwLk4vFuhzNSYxDGRs95XMaPITD8e-rEgStBcifSw7yQ6MXZjEfLjZtIgxl_JaZEzVFOg/exec';
+const API_URL = 'วางลิงก์_WEB_APP_URL_ของคุณที่นี่';
 
 let state = {
   settings: {
@@ -19,6 +19,8 @@ let state = {
   dashPeriod: 'today',
   collectFilter: 'unpaid',
   reportRange: 'week',
+  topicPage: 1,
+  topicsPerPage: 10,
   selectedForBatch: {} // { student_id: amount }
 };
 
@@ -93,16 +95,49 @@ function applyData(data) {
     initial_balance: 0,
     ...(data.settings || {})
   };
-  state.students = data.students || [];
-  state.topics = (data.topics || []).map(t => ({
-    ...t,
-    target_students: Array.isArray(t.target_students) ? t.target_students : []
+
+  state.students = (data.students || []).map(s => ({
+    ...s,
+    student_id: String(s.student_id).trim(),
+    number: Number(s.number) || 0,
+    name: String(s.name || '').trim()
   }));
+
+  state.topics = (data.topics || []).map(t => {
+    let targets = [];
+    if (Array.isArray(t.target_students)) {
+      targets = t.target_students.map(id => String(id).trim()).filter(Boolean);
+    } else if (typeof t.target_students === 'string' && t.target_students.trim()) {
+      targets = t.target_students.split(',').map(id => id.trim()).filter(Boolean);
+    }
+    return {
+      ...t,
+      topic_id: String(t.topic_id).trim(),
+      title: String(t.title || '').trim(),
+      type: String(t.type || 'onetime').trim().toLowerCase(),
+      frequency: String(t.frequency || 'none').trim().toLowerCase(),
+      amount: Number(t.amount) || 0,
+      is_active: t.is_active === true || String(t.is_active).trim().toLowerCase() === 'true',
+      target_students: targets
+    };
+  });
+
   state.transactions = (data.transactions || []).map(tx => ({
     ...tx,
-    status: tx.status || 'paid'
+    tx_id: String(tx.tx_id).trim(),
+    topic_id: String(tx.topic_id).trim(),
+    student_id: String(tx.student_id).trim(),
+    date: String(tx.date || '').trim(),
+    amount: Number(tx.amount) || 0,
+    status: tx.status ? String(tx.status).trim() : 'paid'
   }));
-  state.expenses = data.expenses || [];
+
+  state.expenses = (data.expenses || []).map(exp => ({
+    ...exp,
+    exp_id: String(exp.exp_id).trim(),
+    date: String(exp.date || '').trim(),
+    amount: Number(exp.amount) || 0
+  }));
 
   document.getElementById('headerClassName').textContent = `เงินห้อง ${state.settings.class_name}`;
   updateAuthUI();
@@ -128,8 +163,8 @@ function renderAll() {
 function getApplicableStudentsForTopic(topic) {
   if (!topic) return [];
   if (topic.type === 'individual') {
-    const targetSet = new Set(topic.target_students || []);
-    return state.students.filter(s => targetSet.has(String(s.student_id)));
+    const targetSet = new Set((topic.target_students || []).map(id => String(id).trim()));
+    return state.students.filter(s => targetSet.has(String(s.student_id).trim()));
   }
   return state.students;
 }
@@ -137,9 +172,10 @@ function getApplicableStudentsForTopic(topic) {
 function getPaidMapForTopic(topic, refDateStr) {
   const map = {};
   const week = getWeekRange(refDateStr);
+  const topicIdStr = String(topic.topic_id).trim();
 
   state.transactions.forEach(tx => {
-    if (tx.topic_id !== topic.topic_id || tx.status !== 'paid') return;
+    if (String(tx.topic_id).trim() !== topicIdStr || tx.status !== 'paid') return;
     let match = false;
     if (topic.type === 'onetime' || topic.type === 'individual') {
       match = true;
@@ -148,7 +184,7 @@ function getPaidMapForTopic(topic, refDateStr) {
     } else if (topic.frequency === 'weekly') {
       match = tx.date >= week.start && tx.date <= week.end;
     }
-    if (match) map[tx.student_id] = tx;
+    if (match) map[String(tx.student_id).trim()] = tx;
   });
   return map;
 }
@@ -156,7 +192,7 @@ function getPaidMapForTopic(topic, refDateStr) {
 function getUnpaidStudentsForTopic(topic, refDateStr) {
   const targetStudents = getApplicableStudentsForTopic(topic);
   const paidMap = getPaidMapForTopic(topic, refDateStr);
-  return targetStudents.filter(s => !paidMap[s.student_id]);
+  return targetStudents.filter(s => !paidMap[String(s.student_id).trim()]);
 }
 
 // ==========================================
@@ -300,13 +336,11 @@ function renderDashboard() {
   document.getElementById('dashTotalIncome').textContent = formatBaht(totalInc);
   document.getElementById('dashTotalExpense').textContent = formatBaht(totalExp);
 
-  // ยอดตามช่วงเวลา
   const pInc = paidTxs.filter(t => isDateInPeriod(t.date, state.dashPeriod)).reduce((s, t) => s + t.amount, 0);
   const pExp = state.expenses.filter(e => isDateInPeriod(e.date, state.dashPeriod)).reduce((s, e) => s + e.amount, 0);
   document.getElementById('dashPeriodIncome').textContent = formatBaht(pInc);
   document.getElementById('dashPeriodExpense').textContent = formatBaht(pExp);
 
-  // สรุปยอดที่เก็บได้สัปดาห์นี้แยกตามหัวข้อ
   const weekPaidTxs = paidTxs.filter(t => isDateInPeriod(t.date, 'week'));
   const activeTopics = state.topics.filter(t => t.is_active);
   const weeklySumContainer = document.getElementById('weeklyTopicSummary');
@@ -324,7 +358,6 @@ function renderDashboard() {
     }).join('');
   }
 
-  // แจ้งเตือนค้างชำระ (แสดงเฉพาะนักเรียนที่ต้องจ่ายในหัวข้อนั้นๆ)
   const container = document.getElementById('unpaidListContainer');
   if (activeTopics.length === 0) {
     container.innerHTML = `<div class="soft-card p-4 text-center text-xs text-slate-400">ยังไม่มีหัวข้อการเก็บเงินที่เปิดใช้งาน</div>`;
@@ -355,7 +388,7 @@ function renderDashboard() {
 
     const periodLabel = topic.type === 'recurring'
       ? (topic.frequency === 'daily' ? 'รอบวันนี้' : 'รอบสัปดาห์นี้')
-      : (topic.type === 'individual' ? `เฉพาะรายบุคคล (${targetStudents.length} คน)` : 'รายการเฉพาะกิจ');
+      : (topic.type === 'individual' ? `เฉพาะรายบุคคล (${targetStudents.length} คน)` : `รายการเฉพาะกิจ (${targetStudents.length} คน)`);
 
     if (unpaidStudents.length === 0) {
       return `
@@ -431,7 +464,7 @@ function populateTopicDropdown() {
   }
   const currentVal = select.value;
   select.innerHTML = activeTopics.map(t => {
-    const tag = t.type === 'individual' ? '[รายบุคคล] ' : '';
+    const tag = t.type === 'individual' ? `[รายบุคคล ${getApplicableStudentsForTopic(t).length} คน] ` : '';
     return `<option value="${t.topic_id}">${tag}${escapeHtml(t.title)} (${t.amount} บ.)</option>`;
   }).join('');
   if (currentVal && activeTopics.some(t => t.topic_id === currentVal)) {
@@ -468,7 +501,6 @@ function renderCollectList() {
     return;
   }
 
-  // ดึงเฉพาะรายชื่อนักเรียนที่ต้องจ่ายในรายการนี้ (หากเป็น individual และไม่ได้ถูกเลือก จะไม่นำมาแสดง)
   const targetStudents = getApplicableStudentsForTopic(topic);
 
   if (topic.type === 'individual') {
@@ -558,10 +590,10 @@ async function openTargetStudentsModal(overrideTopicId = null) {
     return;
   }
 
-  const currentTargets = new Set((topic.target_students || []).map(String));
+  const currentTargets = new Set((topic.target_students || []).map(id => String(id).trim()));
 
   const listHtml = state.students.map(s => {
-    const checked = currentTargets.has(String(s.student_id)) ? 'checked' : '';
+    const checked = currentTargets.has(String(s.student_id).trim()) ? 'checked' : '';
     return `
       <label class="target-stu-row flex items-center justify-between p-2 rounded-lg border border-slate-100 hover:bg-purple-50/50 cursor-pointer select-none text-left" data-search="${s.number} ${escapeHtml(s.name).toLowerCase()}">
         <div class="flex items-center gap-2">
@@ -574,9 +606,10 @@ async function openTargetStudentsModal(overrideTopicId = null) {
   }).join('');
 
   const { value: selectedIds } = await Swal.fire({
-    title: `เลือกนักเรียนที่ต้องจ่าย`,
+    title: 'เลือกนักเรียนที่ต้องจ่าย',
     html: `
-      <p class="text-xs text-purple-700 font-medium mb-2">หัวข้อ: ${escapeHtml(topic.title)} (${formatBaht(topic.amount)})</p>
+      <p class="text-xs text-purple-700 font-medium mb-1">หัวข้อ: ${escapeHtml(topic.title)} (${formatBaht(topic.amount)})</p>
+      <p id="swal-selected-counter" class="text-[11px] text-slate-500 mb-2">เลือกแล้ว <strong>${currentTargets.size}</strong> คน</p>
       <div class="flex gap-1.5 mb-2">
         <input id="swal-stu-search" type="text" placeholder="ค้นหาเลขที่หรือชื่อ..." class="flex-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs focus:outline-none">
         <button type="button" id="swal-select-all" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] hover:bg-slate-200">เลือกทั้งหมด</button>
@@ -591,24 +624,39 @@ async function openTargetStudentsModal(overrideTopicId = null) {
     cancelButtonText: 'ยกเลิก',
     confirmButtonColor: '#7C3AED',
     didOpen: () => {
-      const searchInput = document.getElementById('swal-stu-search');
+      const popup = Swal.getPopup();
+      const searchInput = popup.querySelector('#swal-stu-search');
+      const counterEl = popup.querySelector('#swal-selected-counter');
+
+      const updateCount = () => {
+        const count = popup.querySelectorAll('.target-stu-cb:checked').length;
+        counterEl.innerHTML = `เลือกแล้ว <strong>${count}</strong> คน`;
+      };
+
+      popup.querySelectorAll('.target-stu-cb').forEach(cb => cb.addEventListener('change', updateCount));
+
       searchInput.addEventListener('input', () => {
         const kw = searchInput.value.trim().toLowerCase();
-        document.querySelectorAll('.target-stu-row').forEach(row => {
+        popup.querySelectorAll('.target-stu-row').forEach(row => {
           row.style.display = row.dataset.search.includes(kw) ? 'flex' : 'none';
         });
       });
-      document.getElementById('swal-select-all').addEventListener('click', () => {
-        document.querySelectorAll('.target-stu-row').forEach(row => {
+
+      popup.querySelector('#swal-select-all').addEventListener('click', () => {
+        popup.querySelectorAll('.target-stu-row').forEach(row => {
           if (row.style.display !== 'none') row.querySelector('.target-stu-cb').checked = true;
         });
+        updateCount();
       });
-      document.getElementById('swal-clear-all').addEventListener('click', () => {
-        document.querySelectorAll('.target-stu-cb').forEach(cb => { cb.checked = false; });
+
+      popup.querySelector('#swal-clear-all').addEventListener('click', () => {
+        popup.querySelectorAll('.target-stu-cb').forEach(cb => { cb.checked = false; });
+        updateCount();
       });
     },
     preConfirm: () => {
-      return Array.from(document.querySelectorAll('.target-stu-cb:checked')).map(cb => cb.value);
+      const popup = Swal.getPopup();
+      return Array.from(popup.querySelectorAll('.target-stu-cb:checked')).map(cb => String(cb.value).trim());
     }
   });
 
@@ -978,63 +1026,164 @@ async function deleteExpense(expId) {
 }
 
 // ==========================================
-// TAB 5: TOPICS (หัวข้อเก็บเงิน + เลือกนักเรียนรายบุคคล)
+// TAB 5: TOPICS (หัวข้อเก็บเงิน + แสดงรายชื่อ + ลบ + แบ่งหน้า 10 รายการ)
 // ==========================================
+function setTopicPage(page) {
+  const totalPages = Math.max(1, Math.ceil(state.topics.length / state.topicsPerPage));
+  state.topicPage = Math.min(Math.max(1, page), totalPages);
+  renderTopics();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 function renderTopics() {
   const container = document.getElementById('topicListContainer');
-  if (state.topics.length === 0) {
+  const paginationEl = document.getElementById('topicPagination');
+  const countEl = document.getElementById('topicTotalCount');
+
+  const totalTopics = state.topics.length;
+  if (countEl) {
+    countEl.textContent = totalTopics > 0 ? `(ทั้งหมด ${totalTopics} รายการ)` : '';
+  }
+
+  if (totalTopics === 0) {
     container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ยังไม่มีหัวข้อการเก็บเงิน</div>`;
+    if (paginationEl) paginationEl.innerHTML = '';
     return;
   }
 
-  container.innerHTML = state.topics.map(t => {
+  const totalPages = Math.max(1, Math.ceil(totalTopics / state.topicsPerPage));
+  if (state.topicPage > totalPages) state.topicPage = totalPages;
+  if (state.topicPage < 1) state.topicPage = 1;
+
+  const startIdx = (state.topicPage - 1) * state.topicsPerPage;
+  const pageTopics = state.topics.slice(startIdx, startIdx + state.topicsPerPage);
+  const todayStr = getTodayStr();
+
+  container.innerHTML = pageTopics.map(t => {
+    const targetStudents = getApplicableStudentsForTopic(t);
+    const paidMap = getPaidMapForTopic(t, todayStr);
+    const paidCount = targetStudents.filter(s => Boolean(paidMap[s.student_id])).length;
+    const unpaidCount = targetStudents.length - paidCount;
+
     let typeLabel = 'รายการเฉพาะกิจ';
     let badgeClass = 'bg-amber-50 text-amber-700';
     if (t.type === 'recurring') {
       typeLabel = t.frequency === 'daily' ? 'เก็บประจำ (รายวัน)' : 'เก็บประจำ (รายสัปดาห์)';
       badgeClass = 'bg-sky-50 text-sky-700';
     } else if (t.type === 'individual') {
-      const count = getApplicableStudentsForTopic(t).length;
-      typeLabel = `เฉพาะรายบุคคล (เลือก ${count} คน)`;
+      typeLabel = `เฉพาะรายบุคคล (${targetStudents.length} คน)`;
       badgeClass = 'bg-purple-50 text-purple-700';
     }
 
-    return `
-      <div class="soft-card px-3 py-2.5 flex items-center justify-between gap-2 ${t.is_active ? '' : 'opacity-60'}">
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5 flex-wrap">
-            <p class="text-sm font-semibold text-slate-700">${escapeHtml(t.title)}</p>
-            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium ${badgeClass}">${typeLabel}</span>
+    // แสดงรายชื่อนักเรียนที่ต้องจ่ายในหัวข้อเฉพาะรายบุคคล
+    let targetsHtml = '';
+    if (t.type === 'individual') {
+      if (targetStudents.length === 0) {
+        targetsHtml = `
+          <div class="mt-2 pt-2 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
+            <span>ยังไม่ได้เลือกรายชื่อนักเรียนที่ต้องจ่าย</span>
+            <button onclick="openTargetStudentsModal('${t.topic_id}')" class="text-purple-600 font-medium hover:underline">+ เลือกรายชื่อ</button>
           </div>
-          <p class="text-[11px] text-slate-500 mt-0.5">ยอดมาตรฐาน: <strong>${formatBaht(t.amount)}</strong></p>
+        `;
+      } else {
+        const studentBadges = targetStudents.map(s => {
+          const isPaid = Boolean(paidMap[s.student_id]);
+          const cls = isPaid
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : 'bg-purple-50 text-purple-700 border-purple-200';
+          const icon = isPaid ? '✓ ' : '';
+          return `<span class="inline-block text-[11px] px-2 py-0.5 rounded-md border ${cls}">${icon}เลขที่ ${s.number} ${escapeHtml(s.name)}</span>`;
+        }).join('');
+
+        targetsHtml = `
+          <div class="mt-2 pt-2 border-t border-slate-100">
+            <p class="text-[11px] text-slate-500 mb-1.5">
+              รายชื่อที่ต้องจ่าย <strong class="text-purple-700">${targetStudents.length} คน</strong>
+              <span class="text-emerald-600">(จ่ายแล้ว ${paidCount}</span> / <span class="text-rose-500">ค้าง ${unpaidCount})</span>
+            </p>
+            <div class="flex flex-wrap gap-1">${studentBadges}</div>
+          </div>
+        `;
+      }
+    } else {
+      targetsHtml = `
+        <div class="mt-1.5 text-[11px] text-slate-400">
+          นักเรียนทั้งหมด <strong>${targetStudents.length} คน</strong> • จ่ายแล้ว <span class="text-emerald-600 font-medium">${paidCount}</span> / ค้าง <span class="text-rose-500 font-medium">${unpaidCount}</span>
         </div>
-        <div class="flex items-center gap-1 shrink-0">
-          ${t.type === 'individual' ? `
-            <button onclick="openTargetStudentsModal('${t.topic_id}')" title="เลือกนักเรียนที่ต้องจ่าย" class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 text-[11px] font-medium hover:bg-purple-100 transition flex items-center gap-1">
-              <i data-lucide="user-check" class="w-3.5 h-3.5"></i> เลือกชื่อ
+      `;
+    }
+
+    return `
+      <div class="soft-card px-3 py-2.5 ${t.is_active ? '' : 'opacity-65'}">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <p class="text-sm font-semibold text-slate-700">${escapeHtml(t.title)}</p>
+              <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium ${badgeClass}">${typeLabel}</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-0.5">ยอดมาตรฐาน: <strong>${formatBaht(t.amount)}</strong></p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            ${t.type === 'individual' ? `
+              <button onclick="openTargetStudentsModal('${t.topic_id}')" title="เลือกนักเรียนที่ต้องจ่าย" class="px-2 py-1 rounded-lg bg-purple-50 text-purple-700 text-[11px] font-medium hover:bg-purple-100 transition flex items-center gap-1">
+                <i data-lucide="user-check" class="w-3.5 h-3.5"></i> เลือกชื่อ
+              </button>
+            ` : ''}
+            <button onclick="toggleTopicStatus('${t.topic_id}', ${!t.is_active})" class="px-2 py-1 rounded-lg text-[11px] font-medium transition ${t.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">
+              ${t.is_active ? 'เปิดอยู่' : 'ปิดแล้ว'}
             </button>
-          ` : ''}
-          <button onclick="toggleTopicStatus('${t.topic_id}', ${!t.is_active})" class="px-2 py-1 rounded-lg text-[11px] font-medium transition ${t.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}">
-            ${t.is_active ? 'เปิดอยู่' : 'ปิดแล้ว'}
-          </button>
-          <button onclick="openTopicModal('${t.topic_id}')" class="p-1.5 rounded-lg bg-slate-50 text-slate-400 hover:text-sky-600">
-            <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
-          </button>
+            <button onclick="openTopicModal('${t.topic_id}')" title="แก้ไขหัวข้อ" class="p-1.5 rounded-lg bg-slate-50 text-slate-400 hover:text-sky-600 transition">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+            </button>
+            <button onclick="deleteTopic('${t.topic_id}')" title="ลบหัวข้อนี้" class="p-1.5 rounded-lg bg-slate-50 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
         </div>
+        ${targetsHtml}
       </div>
     `;
   }).join('');
+
+  // แสดงแถบแบ่งหน้าเมื่อมีมากกว่า 1 หน้า (เกิน 10 รายการ)
+  if (paginationEl) {
+    if (totalPages <= 1) {
+      paginationEl.innerHTML = '';
+    } else {
+      const startItem = startIdx + 1;
+      const endItem = Math.min(startIdx + state.topicsPerPage, totalTopics);
+      let pageButtons = '';
+      for (let p = 1; p <= totalPages; p++) {
+        const activeCls = p === state.topicPage
+          ? 'bg-sky-500 text-white border-sky-500 font-semibold'
+          : 'bg-white text-slate-600 border-slate-200 hover:bg-sky-50';
+        pageButtons += `<button onclick="setTopicPage(${p})" class="w-7 h-7 rounded-lg border text-xs transition ${activeCls}">${p}</button>`;
+      }
+
+      paginationEl.innerHTML = `
+        <div class="soft-card px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] text-slate-500">แสดง ${startItem}-${endItem} จาก ${totalTopics} รายการ (หน้า ${state.topicPage}/${totalPages})</span>
+          <div class="flex items-center gap-1">
+            <button onclick="setTopicPage(${state.topicPage - 1})" ${state.topicPage === 1 ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition">ก่อนหน้า</button>
+            ${pageButtons}
+            <button onclick="setTopicPage(${state.topicPage + 1})" ${state.topicPage === totalPages ? 'disabled' : ''} class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition">ถัดไป</button>
+          </div>
+        </div>
+      `;
+    }
+  }
+
   lucide.createIcons();
 }
 
 async function openTopicModal(topicId = null) {
   const existing = topicId ? state.topics.find(t => t.topic_id === topicId) : null;
-  const existingTargets = new Set((existing?.target_students || []).map(String));
+  const existingTargets = new Set((existing?.target_students || []).map(id => String(id).trim()));
 
   const studentCheckboxes = state.students.map(s => `
-    <label class="flex items-center justify-between px-2 py-1.5 rounded-lg border border-slate-100 hover:bg-purple-50/40 cursor-pointer text-xs">
+    <label class="modal-top-stu-row flex items-center justify-between px-2 py-1.5 rounded-lg border border-slate-100 hover:bg-purple-50/40 cursor-pointer text-xs" data-search="${s.number} ${escapeHtml(s.name).toLowerCase()}">
       <span>เลขที่ ${s.number} ${escapeHtml(s.name)}</span>
-      <input type="checkbox" class="modal-top-stu-cb w-4 h-4 accent-purple-600" value="${s.student_id}" ${existingTargets.has(String(s.student_id)) ? 'checked' : ''}>
+      <input type="checkbox" class="modal-top-stu-cb w-4 h-4 accent-purple-600" value="${s.student_id}" ${existingTargets.has(String(s.student_id).trim()) ? 'checked' : ''}>
     </label>
   `).join('');
 
@@ -1058,7 +1207,15 @@ async function openTopicModal(topicId = null) {
         </div>
 
         <div id="top-targets-wrap" style="display: ${existing?.type === 'individual' ? 'block' : 'none'}" class="border border-purple-100 bg-purple-50/30 rounded-xl p-2.5 space-y-1.5">
-          <p class="text-xs font-semibold text-purple-800">คลิกเลือกนักเรียนที่ต้องจ่ายในรายการนี้:</p>
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-semibold text-purple-800">เลือกนักเรียนที่ต้องจ่าย:</p>
+            <span id="modal-top-count" class="text-[11px] font-medium text-purple-600">เลือกแล้ว ${existingTargets.size} คน</span>
+          </div>
+          <div class="flex gap-1">
+            <input id="modal-top-search" type="text" placeholder="ค้นหาเลขที่หรือชื่อ..." class="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs focus:outline-none">
+            <button type="button" id="modal-top-sel-all" class="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] text-slate-600">ทั้งหมด</button>
+            <button type="button" id="modal-top-clr-all" class="px-2 py-1 rounded-lg bg-rose-50 text-[10px] text-rose-600">ล้าง</button>
+          </div>
           <div class="max-h-44 overflow-y-auto space-y-1 bg-white p-1.5 rounded-lg border border-slate-100">
             ${studentCheckboxes || '<p class="text-xs text-slate-400 p-2">ยังไม่มีรายชื่อนักเรียน</p>'}
           </div>
@@ -1070,22 +1227,55 @@ async function openTopicModal(topicId = null) {
     cancelButtonText: 'ยกเลิก',
     confirmButtonColor: '#60A5FA',
     didOpen: () => {
-      const typeSel = document.getElementById('top-type');
+      const popup = Swal.getPopup();
+      const typeSel = popup.querySelector('#top-type');
+      const countEl = popup.querySelector('#modal-top-count');
+      const searchInput = popup.querySelector('#modal-top-search');
+
+      const updateCount = () => {
+        const cnt = popup.querySelectorAll('.modal-top-stu-cb:checked').length;
+        countEl.textContent = `เลือกแล้ว ${cnt} คน`;
+      };
+
       typeSel.addEventListener('change', () => {
-        document.getElementById('top-freq-wrap').style.display = typeSel.value === 'recurring' ? 'block' : 'none';
-        document.getElementById('top-targets-wrap').style.display = typeSel.value === 'individual' ? 'block' : 'none';
+        popup.querySelector('#top-freq-wrap').style.display = typeSel.value === 'recurring' ? 'block' : 'none';
+        popup.querySelector('#top-targets-wrap').style.display = typeSel.value === 'individual' ? 'block' : 'none';
+      });
+
+      popup.querySelectorAll('.modal-top-stu-cb').forEach(cb => cb.addEventListener('change', updateCount));
+
+      searchInput.addEventListener('input', () => {
+        const kw = searchInput.value.trim().toLowerCase();
+        popup.querySelectorAll('.modal-top-stu-row').forEach(row => {
+          row.style.display = row.dataset.search.includes(kw) ? 'flex' : 'none';
+        });
+      });
+
+      popup.querySelector('#modal-top-sel-all').addEventListener('click', () => {
+        popup.querySelectorAll('.modal-top-stu-row').forEach(row => {
+          if (row.style.display !== 'none') row.querySelector('.modal-top-stu-cb').checked = true;
+        });
+        updateCount();
+      });
+
+      popup.querySelector('#modal-top-clr-all').addEventListener('click', () => {
+        popup.querySelectorAll('.modal-top-stu-cb').forEach(cb => { cb.checked = false; });
+        updateCount();
       });
     },
     preConfirm: () => {
-      const title = document.getElementById('top-title').value.trim();
-      const amount = Number(document.getElementById('top-amount').value);
-      const type = document.getElementById('top-type').value;
-      const frequency = type === 'recurring' ? document.getElementById('top-freq').value : 'none';
+      const popup = Swal.getPopup();
+      const title = popup.querySelector('#top-title').value.trim();
+      const amountRaw = popup.querySelector('#top-amount').value.trim();
+      const amount = Number(amountRaw);
+      const type = popup.querySelector('#top-type').value;
+      const frequency = type === 'recurring' ? popup.querySelector('#top-freq').value : 'none';
       const target_students = type === 'individual'
-        ? Array.from(document.querySelectorAll('.modal-top-stu-cb:checked')).map(cb => cb.value)
+        ? Array.from(popup.querySelectorAll('.modal-top-stu-cb:checked')).map(cb => String(cb.value).trim())
         : [];
-      if (!title || isNaN(amount)) {
-        Swal.showValidationMessage('กรุณากรอกข้อมูลให้ครบถ้วน');
+
+      if (!title || amountRaw === '' || isNaN(amount) || amount < 0) {
+        Swal.showValidationMessage('กรุณากรอกชื่อหัวข้อและจำนวนเงินให้ถูกต้อง');
         return false;
       }
       return { title, amount, type, frequency, target_students };
@@ -1103,6 +1293,28 @@ async function openTopicModal(topicId = null) {
 
 async function toggleTopicStatus(topicId, newStatus) {
   await postAPI({ action: 'toggleTopic', topic_id: topicId, is_active: newStatus });
+}
+
+async function deleteTopic(topicId) {
+  const topic = state.topics.find(t => t.topic_id === topicId);
+  if (!topic) return;
+
+  const res = await Swal.fire({
+    title: 'ลบหัวข้อนี้?',
+    html: `ต้องการลบหัวข้อ <strong>"${escapeHtml(topic.title)}"</strong> ใช่หรือไม่?<br><span class="text-xs text-slate-400">ประวัติยอดเงินที่บันทึกไว้แล้วจะยังคงอยู่ในรายงานบัญชี</span>`,
+    icon: 'warning',
+    showCancelButton: true,
+    confirmButtonText: 'ลบหัวข้อ',
+    cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#F43F5E'
+  });
+
+  if (res.isConfirmed) {
+    const ok = await postAPI({ action: 'deleteTopic', topic_id: topicId });
+    if (ok) {
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'ลบหัวข้อเรียบร้อยแล้ว', showConfirmButton: false, timer: 1600 });
+    }
+  }
 }
 
 // ==========================================
@@ -1226,7 +1438,6 @@ function showStudentHistory(studentId) {
   const txs = state.transactions.filter(t => t.student_id === studentId && t.status === 'paid').sort((a, b) => b.date.localeCompare(a.date));
   const totalPaid = txs.reduce((s, t) => s + t.amount, 0);
 
-  // เช็กรายการที่นักเรียนคนนี้ยังมีชื่อต้องจ่ายและยังไม่ได้จ่าย
   const pendingTopics = state.topics.filter(tp => tp.is_active && getUnpaidStudentsForTopic(tp, getTodayStr()).some(u => u.student_id === studentId));
 
   const pendingHtml = pendingTopics.length > 0
