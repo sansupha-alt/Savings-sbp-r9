@@ -1,7 +1,7 @@
 // ==========================================
 // ตั้งค่าลิงก์ Google Apps Script Web App URL
 // ==========================================
-const API_URL = 'วางลิงก์_WEB_APP_URL_ของคุณที่นี่';
+const API_URL = 'https://script.google.com/macros/s/AKfycbzTq3D9ctGHleAUHaYSB0BqnS5KqD4Q2X4Dcd4fx0axjD2Gh1v6b8zdoAaw250Olr8SUg/exec';
 
 let state = {
   settings: {
