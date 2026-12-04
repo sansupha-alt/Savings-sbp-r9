@@ -1,7 +1,7 @@
 // ==========================================
 // ตั้งค่าลิงก์ Google Apps Script Web App URL
 // ==========================================
-const API_URL = 'https://script.google.com/macros/s/AKfycbx3lpPcUaw1k4kzqrBIyt3CpHMCPUFp_9_P8Vur8mw8wiMsPzlHeLA3olMQQWX2rb-NTw/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbyvlutl2YWABmzfjpCb5iOyf-n_F98pRpv4Hfb7HH6TM365BI_n0WgpwqteileKIqdAyQ/exec';
 
 let state = {
   settings: {
