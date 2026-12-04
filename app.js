@@ -1,7 +1,7 @@
 // ==========================================
 // ตั้งค่าลิงก์ Google Apps Script Web App URL
 // ==========================================
-const API_URL = 'https://script.google.com/macros/s/AKfycbzTq3D9ctGHleAUHaYSB0BqnS5KqD4Q2X4Dcd4fx0axjD2Gh1v6b8zdoAaw250Olr8SUg/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbxE5izzfsPbfZcgcyFUFLf6exUJ4MjcwUuZrIiEG2WsMHlPB4tiBsXHa6VNIMUbnNoxoQ/exec';
 
 let state = {
   settings: {
@@ -18,7 +18,7 @@ let state = {
   activeTab: 'dashboard',
   dashPeriod: 'today',
   collectFilter: 'unpaid',
-  reportRange: 'week',
+  reportRange: 'all', // ค่าเริ่มต้นแสดงทั้งหมดเพื่อเทียบตรงกับ Sheet ทันที
   topicPage: 1,
   topicsPerPage: 10,
   selectedForBatch: {} // { student_id: amount }
@@ -27,6 +27,8 @@ let state = {
 document.addEventListener('DOMContentLoaded', () => {
   const today = getTodayStr();
   document.getElementById('collectDateInput').value = today;
+  document.getElementById('repMonthInput').value = today.slice(0, 7);
+
   const week = getWeekRange(today);
   document.getElementById('repStartDate').value = week.start;
   document.getElementById('repEndDate').value = week.end;
@@ -54,7 +56,7 @@ async function fetchAllData(showToast = false) {
 
     applyData(json.data);
     if (showToast) {
-      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'อัปเดตข้อมูลแล้ว', showConfirmButton: false, timer: 1500 });
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'อัปเดตข้อมูลล่าสุดจาก Sheet แล้ว', showConfirmButton: false, timer: 1500 });
     }
   } catch (err) {
     Swal.fire('เชื่อมต่อไม่สำเร็จ', 'กรุณาตรวจสอบลิงก์ API_URL หรือการตั้งค่า Deploy', 'error');
@@ -88,6 +90,24 @@ async function postAPI(payload) {
   }
 }
 
+async function syncAndRepairSheet() {
+  const confirm = await Swal.fire({
+    title: 'ซิงค์และจัดระเบียบ Google Sheets?',
+    text: 'ระบบจะจัดเรียงคอลัมน์ ซ่อมแซมวันที่/ตัวเลข และอัปเดตชีต Summary ให้ตรงกับหน้าเว็บ 100%',
+    icon: 'question',
+    showCancelButton: true,
+    confirmButtonText: 'ดำเนินการซิงค์',
+    cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#60A5FA'
+  });
+  if (!confirm.isConfirmed) return;
+
+  const ok = await postAPI({ action: 'repairSheets' });
+  if (ok) {
+    Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'จัดระเบียบและซิงค์ฐานข้อมูล Sheet สำเร็จ', showConfirmButton: false, timer: 2000 });
+  }
+}
+
 function applyData(data) {
   state.settings = {
     school_name: 'โรงเรียนเศรษฐบุตรบำเพ็ญ',
@@ -95,11 +115,12 @@ function applyData(data) {
     initial_balance: 0,
     ...(data.settings || {})
   };
+  state.settings.initial_balance = parseAmount(state.settings.initial_balance);
 
   state.students = (data.students || []).map(s => ({
     ...s,
-    student_id: String(s.student_id).trim(),
-    number: Number(s.number) || 0,
+    student_id: String(s.student_id || '').trim(),
+    number: parseAmount(s.number),
     name: String(s.name || '').trim()
   }));
 
@@ -112,36 +133,47 @@ function applyData(data) {
     }
     return {
       ...t,
-      topic_id: String(t.topic_id).trim(),
+      topic_id: String(t.topic_id || '').trim(),
       title: String(t.title || '').trim(),
       type: String(t.type || 'onetime').trim().toLowerCase(),
       frequency: String(t.frequency || 'none').trim().toLowerCase(),
-      amount: Number(t.amount) || 0,
+      amount: parseAmount(t.amount),
       is_active: t.is_active === true || String(t.is_active).trim().toLowerCase() === 'true',
       target_students: targets
     };
   });
 
-  state.transactions = (data.transactions || []).map(tx => ({
-    ...tx,
-    tx_id: String(tx.tx_id).trim(),
-    topic_id: String(tx.topic_id).trim(),
-    student_id: String(tx.student_id).trim(),
-    date: String(tx.date || '').trim(),
-    amount: Number(tx.amount) || 0,
-    status: tx.status ? String(tx.status).trim() : 'paid'
-  }));
+  state.transactions = (data.transactions || []).map(tx => {
+    let st = String(tx.status || 'paid').trim().toLowerCase();
+    if (!st || st === 'ชำระแล้ว' || st === 'จ่ายแล้ว' || /^\d{4}-\d{2}-\d{2}/.test(st)) {
+      st = 'paid';
+    }
+    return {
+      ...tx,
+      tx_id: String(tx.tx_id || '').trim(),
+      topic_id: String(tx.topic_id || '').trim(),
+      topic_title: String(tx.topic_title || '').trim(),
+      student_id: String(tx.student_id || '').trim(),
+      student_name: String(tx.student_name || '').trim(),
+      date: normalizeDateStr(tx.date),
+      amount: parseAmount(tx.amount),
+      status: st,
+      note: String(tx.note || '').trim()
+    };
+  });
 
   state.expenses = (data.expenses || []).map(exp => ({
     ...exp,
-    exp_id: String(exp.exp_id).trim(),
-    date: String(exp.date || '').trim(),
-    amount: Number(exp.amount) || 0
+    exp_id: String(exp.exp_id || '').trim(),
+    date: normalizeDateStr(exp.date),
+    title: String(exp.title || '').trim(),
+    amount: parseAmount(exp.amount),
+    note: String(exp.note || '').trim()
   }));
 
   document.getElementById('headerClassName').textContent = `เงินห้อง ${state.settings.class_name}`;
   updateAuthUI();
-  populateTopicDropdown();
+  populateAllDropdowns();
   renderAll();
 }
 
@@ -155,6 +187,62 @@ function renderAll() {
     renderStudentList();
   }
   lucide.createIcons();
+}
+
+function populateAllDropdowns() {
+  const activeTopics = state.topics.filter(t => t.is_active);
+
+  // 1. Dropdown หน้าเก็บเงิน
+  const collectSel = document.getElementById('collectTopicSelect');
+  if (collectSel) {
+    const curCollect = collectSel.value;
+    if (activeTopics.length === 0) {
+      collectSel.innerHTML = `<option value="">-- กรุณาเพิ่มหัวข้อก่อน --</option>`;
+    } else {
+      collectSel.innerHTML = activeTopics.map(t => {
+        const tag = t.type === 'individual' ? `[รายบุคคล ${getApplicableStudentsForTopic(t).length} คน] ` : '';
+        return `<option value="${t.topic_id}">${tag}${escapeHtml(t.title)} (${t.amount} บ.)</option>`;
+      }).join('');
+      if (curCollect && activeTopics.some(t => t.topic_id === curCollect)) {
+        collectSel.value = curCollect;
+      }
+    }
+  }
+
+  // 2. Dropdown กรองแจ้งเตือนค้างชำระหน้า Dashboard
+  const dashUnpaidSel = document.getElementById('dashUnpaidTopicFilter');
+  if (dashUnpaidSel) {
+    const curDash = dashUnpaidSel.value;
+    dashUnpaidSel.innerHTML = `<option value="all">แสดงทุกหัวข้อที่เปิดเก็บ (${activeTopics.length})</option>` +
+      activeTopics.map(t => `<option value="${t.topic_id}">${escapeHtml(t.title)}</option>`).join('');
+    if (curDash && (curDash === 'all' || activeTopics.some(t => t.topic_id === curDash))) {
+      dashUnpaidSel.value = curDash;
+    }
+  }
+
+  // 3. Dropdown กรองหัวข้อหน้ารายงานบัญชี (รวมหัวข้อที่ปิดแล้วหรือถูกลบแต่มีประวัติรับเงิน)
+  const repTopicSel = document.getElementById('repTopicFilter');
+  if (repTopicSel) {
+    const curRep = repTopicSel.value;
+    const topicOptionsMap = new Map();
+    state.topics.forEach(t => {
+      topicOptionsMap.set(t.topic_id, `${t.title}${t.is_active ? '' : ' (ปิดแล้ว)'}`);
+    });
+    state.transactions.forEach(tx => {
+      if (tx.topic_id && !topicOptionsMap.has(tx.topic_id)) {
+        topicOptionsMap.set(tx.topic_id, `${tx.topic_title || tx.topic_id} (ลบแล้ว)`);
+      }
+    });
+
+    let optsHtml = `<option value="all">ทุกหัวข้อรายรับ</option>`;
+    topicOptionsMap.forEach((label, id) => {
+      optsHtml += `<option value="${id}">${escapeHtml(label)}</option>`;
+    });
+    repTopicSel.innerHTML = optsHtml;
+    if (curRep && (curRep === 'all' || topicOptionsMap.has(curRep))) {
+      repTopicSel.value = curRep;
+    }
+  }
 }
 
 // ==========================================
@@ -193,6 +281,20 @@ function getUnpaidStudentsForTopic(topic, refDateStr) {
   const targetStudents = getApplicableStudentsForTopic(topic);
   const paidMap = getPaidMapForTopic(topic, refDateStr);
   return targetStudents.filter(s => !paidMap[String(s.student_id).trim()]);
+}
+
+function getTopicTitle(tx) {
+  const found = state.topics.find(t => t.topic_id === tx.topic_id);
+  if (found) return found.title;
+  if (tx.topic_title) return tx.topic_title;
+  return 'รายรับอื่นๆ';
+}
+
+function getStudentDisplay(tx) {
+  const found = state.students.find(s => s.student_id === tx.student_id);
+  if (found) return `เลขที่ ${found.number} ${found.name}`;
+  if (tx.student_name) return `${tx.student_number ? 'เลขที่ ' + tx.student_number + ' ' : ''}${tx.student_name}`;
+  return tx.student_id || '-';
 }
 
 // ==========================================
@@ -249,6 +351,7 @@ function updateAuthUI() {
   const btn = document.getElementById('authBtn');
   const badge = document.getElementById('headerRoleBadge');
   const addExpBtn = document.getElementById('btnAddExpense');
+  const syncBtn = document.getElementById('btnSyncSheet');
 
   if (state.isTreasurer) {
     btn.innerHTML = `<i data-lucide="log-out" class="w-3.5 h-3.5"></i><span>ออก</span>`;
@@ -257,6 +360,8 @@ function updateAuthUI() {
     badge.className = 'text-[11px] text-emerald-600 font-medium leading-tight';
     addExpBtn.classList.remove('hidden');
     addExpBtn.classList.add('flex');
+    syncBtn.classList.remove('hidden');
+    syncBtn.classList.add('flex');
   } else {
     btn.innerHTML = `<i data-lucide="lock" class="w-3.5 h-3.5"></i><span>เหรัญญิก</span>`;
     btn.className = 'flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-50 text-sky-700 hover:bg-sky-100 transition';
@@ -264,6 +369,8 @@ function updateAuthUI() {
     badge.className = 'text-[11px] text-slate-400 leading-tight';
     addExpBtn.classList.add('hidden');
     addExpBtn.classList.remove('flex');
+    syncBtn.classList.add('hidden');
+    syncBtn.classList.remove('flex');
   }
   lucide.createIcons();
 }
@@ -321,13 +428,16 @@ function setDashPeriod(period) {
   document.querySelectorAll('.period-btn').forEach(btn => {
     btn.className = 'period-btn flex-1 py-1 text-xs font-medium rounded-md transition text-slate-500';
   });
-  document.getElementById(`period-${period}`).className = 'period-btn flex-1 py-1 text-xs font-medium rounded-md transition bg-white text-sky-600 shadow-sm';
+  const activeBtn = document.getElementById(`period-${period}`);
+  if (activeBtn) {
+    activeBtn.className = 'period-btn flex-1 py-1 text-xs font-medium rounded-md transition bg-white text-sky-600 shadow-sm';
+  }
   renderDashboard();
 }
 
 function renderDashboard() {
   const paidTxs = state.transactions.filter(t => t.status === 'paid');
-  const initialBal = Number(state.settings.initial_balance) || 0;
+  const initialBal = parseAmount(state.settings.initial_balance);
   const totalInc = paidTxs.reduce((sum, t) => sum + t.amount, 0);
   const totalExp = state.expenses.reduce((sum, e) => sum + e.amount, 0);
   const netBalance = initialBal + totalInc - totalExp;
@@ -336,31 +446,65 @@ function renderDashboard() {
   document.getElementById('dashTotalIncome').textContent = formatBaht(totalInc);
   document.getElementById('dashTotalExpense').textContent = formatBaht(totalExp);
 
-  const pInc = paidTxs.filter(t => isDateInPeriod(t.date, state.dashPeriod)).reduce((s, t) => s + t.amount, 0);
-  const pExp = state.expenses.filter(e => isDateInPeriod(e.date, state.dashPeriod)).reduce((s, e) => s + e.amount, 0);
+  const initialEl = document.getElementById('dashInitialNote');
+  if (initialBal !== 0) {
+    initialEl.classList.remove('hidden');
+    initialEl.innerHTML = `ยอดยกมาตั้งต้น: <strong class="text-white">${formatBaht(initialBal)}</strong> •`;
+  } else {
+    initialEl.classList.add('hidden');
+  }
+
+  // ยอดตามช่วงเวลาที่เลือก (วันนี้ / สัปดาห์นี้ / เดือนนี้ / ทั้งหมด)
+  const periodTxs = paidTxs.filter(t => isDateInPeriod(t.date, state.dashPeriod));
+  const periodExps = state.expenses.filter(e => isDateInPeriod(e.date, state.dashPeriod));
+  const pInc = periodTxs.reduce((s, t) => s + t.amount, 0);
+  const pExp = periodExps.reduce((s, e) => s + e.amount, 0);
+
   document.getElementById('dashPeriodIncome').textContent = formatBaht(pInc);
   document.getElementById('dashPeriodExpense').textContent = formatBaht(pExp);
 
-  const weekPaidTxs = paidTxs.filter(t => isDateInPeriod(t.date, 'week'));
-  const activeTopics = state.topics.filter(t => t.is_active);
+  const periodNames = { today: 'วันนี้', week: 'สัปดาห์นี้', month: 'เดือนนี้', all: 'สะสมทั้งหมด' };
+  document.getElementById('dashPeriodTopicTitle').textContent = `สรุปรายรับแยกตามหัวข้อ (${periodNames[state.dashPeriod] || ''})`;
+
+  // รวมยอดแยกตามหัวข้อ (รวมถึงหัวข้อที่ปิดแล้วแต่มีรายรับในช่วงเวลานั้น เพื่อให้ยอดรวมตรงกับ pInc เสมอ)
+  const topicSumMap = new Map();
+  state.topics.filter(t => t.is_active).forEach(t => {
+    topicSumMap.set(t.topic_id, { title: t.title, sum: 0 });
+  });
+  periodTxs.forEach(tx => {
+    const key = tx.topic_id || 'OTHER';
+    if (!topicSumMap.has(key)) {
+      topicSumMap.set(key, { title: getTopicTitle(tx), sum: 0 });
+    }
+    topicSumMap.get(key).sum += tx.amount;
+  });
+
   const weeklySumContainer = document.getElementById('weeklyTopicSummary');
-  if (activeTopics.length === 0) {
-    weeklySumContainer.innerHTML = `<p class="col-span-3 text-[11px] text-slate-400">ยังไม่มีหัวข้อ</p>`;
+  if (topicSumMap.size === 0) {
+    weeklySumContainer.innerHTML = `<p class="col-span-3 text-[11px] text-slate-400">ยังไม่มีรายการรายรับในช่วงเวลานี้</p>`;
   } else {
-    weeklySumContainer.innerHTML = activeTopics.map(t => {
-      const sum = weekPaidTxs.filter(tx => tx.topic_id === t.topic_id).reduce((acc, tx) => acc + tx.amount, 0);
-      return `
+    let cards = '';
+    topicSumMap.forEach(item => {
+      cards += `
         <div class="bg-sky-50/60 border border-sky-100 rounded-lg px-2 py-1.5 text-center">
-          <p class="text-[10px] text-slate-500 truncate">${escapeHtml(t.title)}</p>
-          <p class="text-xs font-bold text-sky-700">${formatBaht(sum)}</p>
+          <p class="text-[10px] text-slate-500 truncate">${escapeHtml(item.title)}</p>
+          <p class="text-xs font-bold text-sky-700">${formatBaht(item.sum)}</p>
         </div>
       `;
-    }).join('');
+    });
+    weeklySumContainer.innerHTML = cards;
+  }
+
+  // แจ้งเตือนค้างชำระ พร้อมตัวกรองหัวข้อ
+  const unpaidTopicFilter = document.getElementById('dashUnpaidTopicFilter')?.value || 'all';
+  let activeTopics = state.topics.filter(t => t.is_active);
+  if (unpaidTopicFilter !== 'all') {
+    activeTopics = activeTopics.filter(t => t.topic_id === unpaidTopicFilter);
   }
 
   const container = document.getElementById('unpaidListContainer');
   if (activeTopics.length === 0) {
-    container.innerHTML = `<div class="soft-card p-4 text-center text-xs text-slate-400">ยังไม่มีหัวข้อการเก็บเงินที่เปิดใช้งาน</div>`;
+    container.innerHTML = `<div class="soft-card p-4 text-center text-xs text-slate-400">ไม่มีหัวข้อการเก็บเงินที่เปิดใช้งานตามตัวกรอง</div>`;
     document.getElementById('unpaidSummaryCount').textContent = '';
     return;
   }
@@ -432,7 +576,8 @@ function renderDashboard() {
   }).join('');
 
   container.innerHTML = cardsHtml;
-  document.getElementById('unpaidSummaryCount').textContent = `รวม ${activeTopics.length} หัวข้อ`;
+  document.getElementById('unpaidSummaryCount').textContent = `(${activeTopics.length} หัวข้อ)`;
+  lucide.createIcons();
 }
 
 function toggleUnpaidDetail(topicId) {
@@ -453,25 +598,8 @@ function copyUnpaidList(topicId) {
 }
 
 // ==========================================
-// TAB 2: COLLECT (เก็บเงิน & เลือกนักเรียนรายบุคคล)
+// TAB 2: COLLECT (เก็บเงิน & ตัวกรองนักเรียน)
 // ==========================================
-function populateTopicDropdown() {
-  const select = document.getElementById('collectTopicSelect');
-  const activeTopics = state.topics.filter(t => t.is_active);
-  if (activeTopics.length === 0) {
-    select.innerHTML = `<option value="">-- กรุณาเพิ่มหัวข้อก่อน --</option>`;
-    return;
-  }
-  const currentVal = select.value;
-  select.innerHTML = activeTopics.map(t => {
-    const tag = t.type === 'individual' ? `[รายบุคคล ${getApplicableStudentsForTopic(t).length} คน] ` : '';
-    return `<option value="${t.topic_id}">${tag}${escapeHtml(t.title)} (${t.amount} บ.)</option>`;
-  }).join('');
-  if (currentVal && activeTopics.some(t => t.topic_id === currentVal)) {
-    select.value = currentVal;
-  }
-}
-
 function setCollectFilter(filter) {
   state.collectFilter = filter;
   ['unpaid', 'paid', 'all'].forEach(f => {
@@ -488,6 +616,7 @@ function setCollectFilter(filter) {
 function renderCollectList() {
   const topicId = document.getElementById('collectTopicSelect').value;
   const dateStr = document.getElementById('collectDateInput').value || getTodayStr();
+  const searchKw = (document.getElementById('collectSearchInput')?.value || '').trim().toLowerCase();
   const topic = state.topics.find(t => t.topic_id === topicId);
   const container = document.getElementById('collectStudentList');
   const indBar = document.getElementById('individualModeBar');
@@ -502,6 +631,14 @@ function renderCollectList() {
   }
 
   const targetStudents = getApplicableStudentsForTopic(topic);
+  const paidMap = getPaidMapForTopic(topic, dateStr);
+
+  // อัปเดตตัวเลขบนปุ่มตัวกรอง
+  const totalPaidCount = targetStudents.filter(s => Boolean(paidMap[s.student_id])).length;
+  const totalUnpaidCount = targetStudents.length - totalPaidCount;
+  document.getElementById('cfilter-unpaid').textContent = `ยังไม่จ่าย (${totalUnpaidCount})`;
+  document.getElementById('cfilter-paid').textContent = `จ่ายแล้ว (${totalPaidCount})`;
+  document.getElementById('cfilter-all').textContent = `ทั้งหมด (${targetStudents.length})`;
 
   if (topic.type === 'individual') {
     indBar.classList.remove('hidden');
@@ -524,16 +661,19 @@ function renderCollectList() {
     indBar.classList.add('hidden');
   }
 
-  const paidMap = getPaidMapForTopic(topic, dateStr);
   const filtered = targetStudents.filter(s => {
     const isPaid = Boolean(paidMap[s.student_id]);
-    if (state.collectFilter === 'unpaid') return !isPaid;
-    if (state.collectFilter === 'paid') return isPaid;
+    if (state.collectFilter === 'unpaid' && isPaid) return false;
+    if (state.collectFilter === 'paid' && !isPaid) return false;
+    if (searchKw) {
+      const matchName = s.name.toLowerCase().includes(searchKw) || String(s.number).includes(searchKw);
+      if (!matchName) return false;
+    }
     return true;
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ไม่มีรายชื่อในหมวดหมู่นี้</div>`;
+    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ไม่พบรายชื่อนักเรียนตามตัวกรอง</div>`;
     return;
   }
 
@@ -546,7 +686,7 @@ function renderCollectList() {
             <span class="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 font-semibold text-xs flex items-center justify-center">${s.number}</span>
             <div>
               <p class="text-sm font-medium text-slate-700 leading-tight">${escapeHtml(s.name)}</p>
-              <p class="text-[11px] text-emerald-600">จ่ายแล้ว ${formatBaht(tx.amount)} (${tx.date})</p>
+              <p class="text-[11px] text-emerald-600">จ่ายแล้ว ${formatBaht(tx.amount)} (${tx.date || '-'})</p>
             </div>
           </div>
           <button onclick="deleteTx('${tx.tx_id}')" title="ยกเลิกการจ่าย" class="p-1.5 rounded-lg text-rose-400 hover:bg-rose-50 hover:text-rose-600 transition">
@@ -577,9 +717,6 @@ function renderCollectList() {
   lucide.createIcons();
 }
 
-/**
- * หน้าต่างคลิกเลือกนักเรียนที่ต้องจ่ายในรายการเฉพาะรายบุคคล
- */
 async function openTargetStudentsModal(overrideTopicId = null) {
   const topicId = overrideTopicId || document.getElementById('collectTopicSelect').value;
   const topic = state.topics.find(t => t.topic_id === topicId);
@@ -773,19 +910,24 @@ async function deleteTx(txId) {
 }
 
 // ==========================================
-// TAB 3: ACCOUNTING REPORT (รายงานบัญชี)
+// TAB 3: ACCOUNTING REPORT (รายงานบัญชี & ตัวกรองละเอียด)
 // ==========================================
 function setReportRange(range) {
   state.reportRange = range;
-  ['week', 'month', 'all', 'custom'].forEach(r => {
+  ['today', 'week', 'month', 'all', 'custom'].forEach(r => {
     const btn = document.getElementById(`rep-btn-${r}`);
+    if (!btn) return;
     if (r === range) {
-      btn.className = 'rep-btn py-1 rounded-lg text-xs font-medium bg-sky-100 text-sky-800 border border-sky-200';
+      btn.className = 'rep-btn py-1 rounded-lg text-[11px] font-medium bg-sky-100 text-sky-800 border border-sky-200';
     } else {
-      btn.className = 'rep-btn py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200';
+      btn.className = 'rep-btn py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200';
     }
   });
+
+  const monthWrap = document.getElementById('reportMonthWrap');
   const customWrap = document.getElementById('reportCustomDates');
+
+  monthWrap.classList.toggle('hidden', range !== 'month');
   if (range === 'custom') {
     customWrap.classList.remove('hidden');
     customWrap.classList.add('grid');
@@ -796,115 +938,209 @@ function setReportRange(range) {
   renderReport();
 }
 
+function resetReportFilters() {
+  document.getElementById('repTypeFilter').value = 'all';
+  document.getElementById('repTopicFilter').value = 'all';
+  document.getElementById('repViewMode').value = 'grouped';
+  document.getElementById('repSearchInput').value = '';
+  document.getElementById('repMonthInput').value = getTodayStr().slice(0, 7);
+  setReportRange('all');
+}
+
 function renderReport() {
   const today = getTodayStr();
   let startDate = '';
   let endDate = '';
   let periodTitle = '';
 
-  if (state.reportRange === 'week') {
+  if (state.reportRange === 'today') {
+    startDate = today;
+    endDate = today;
+    periodTitle = `ประจำวันที่ ${formatThaiDate(today)}`;
+  } else if (state.reportRange === 'week') {
     const w = getWeekRange(today);
     startDate = w.start;
     endDate = w.end;
     periodTitle = `ประจำสัปดาห์ (${formatThaiDate(startDate)} - ${formatThaiDate(endDate)})`;
   } else if (state.reportRange === 'month') {
-    startDate = today.slice(0, 7) + '-01';
-    endDate = today.slice(0, 7) + '-31';
-    periodTitle = `ประจำเดือน (${today.slice(0, 7)})`;
+    const ym = document.getElementById('repMonthInput').value || today.slice(0, 7);
+    const [yStr, mStr] = ym.split('-');
+    const lastDay = new Date(Number(yStr), Number(mStr), 0).getDate();
+    startDate = `${ym}-01`;
+    endDate = `${ym}-${String(lastDay).padStart(2, '0')}`;
+    periodTitle = `ประจำเดือน ${formatThaiMonthYear(ym)}`;
   } else if (state.reportRange === 'custom') {
-    startDate = document.getElementById('repStartDate').value || '2000-01-01';
-    endDate = document.getElementById('repEndDate').value || '2099-12-31';
+    let s = document.getElementById('repStartDate').value || '2000-01-01';
+    let e = document.getElementById('repEndDate').value || '2099-12-31';
+    if (s > e) { const tmp = s; s = e; e = tmp; }
+    startDate = s;
+    endDate = e;
     periodTitle = `ช่วงวันที่ ${formatThaiDate(startDate)} ถึง ${formatThaiDate(endDate)}`;
   } else {
-    startDate = '0000-01-01';
-    endDate = '9999-12-31';
-    periodTitle = 'สรุปยอดสะสมทั้งหมด';
+    startDate = '';
+    endDate = '';
+    periodTitle = 'สรุปยอดสะสมทั้งหมด (ตรงตามฐานข้อมูล Sheet)';
   }
 
-  document.getElementById('repHeaderSchool').textContent = `${state.settings.class_name} ${state.settings.school_name}`;
-  document.getElementById('repHeaderPeriod').textContent = periodTitle;
+  const typeFilter = document.getElementById('repTypeFilter')?.value || 'all';
+  const topicFilter = document.getElementById('repTopicFilter')?.value || 'all';
+  const viewMode = document.getElementById('repViewMode')?.value || 'grouped';
+  const searchKw = (document.getElementById('repSearchInput')?.value || '').trim().toLowerCase();
 
-  const paidTxs = state.transactions.filter(t => t.status === 'paid');
-  const initialBal = Number(state.settings.initial_balance) || 0;
+  // ตรวจสอบว่ากำลังดูบัญชีรวมทั้งหมด หรือกำลังกรองเฉพาะเงื่อนไขย่อย
+  const isFilteredSubset = (typeFilter !== 'all') || (topicFilter !== 'all') || Boolean(searchKw);
 
-  const prevInc = paidTxs.filter(t => t.date < startDate).reduce((s, t) => s + t.amount, 0);
-  const prevExp = state.expenses.filter(e => e.date < startDate).reduce((s, e) => s + e.amount, 0);
-  const broughtForward = initialBal + prevInc - prevExp;
+  const allPaidTxs = state.transactions.filter(t => t.status === 'paid');
 
-  const periodTxs = paidTxs.filter(t => t.date >= startDate && t.date <= endDate);
-  const periodExps = state.expenses.filter(e => e.date >= startDate && e.date <= endDate);
+  // กรองชุดข้อมูลตามเงื่อนไข ประเภท + หัวข้อ + คำค้นหา ก่อนนำไปตัดช่วงเวลา
+  let matchingTxs = [];
+  if (typeFilter !== 'expense') {
+    matchingTxs = allPaidTxs.filter(tx => {
+      if (topicFilter !== 'all' && tx.topic_id !== topicFilter) return false;
+      if (searchKw) {
+        const hay = `${getTopicTitle(tx)} ${getStudentDisplay(tx)} ${tx.note || ''} ${tx.date || ''}`.toLowerCase();
+        if (!hay.includes(searchKw)) return false;
+      }
+      return true;
+    });
+  }
 
+  let matchingExps = [];
+  // หากกรองเฉพาะหัวข้อรายรับใดหัวข้อหนึ่ง หรือเลือกเฉพาะรายรับ จะไม่นำรายจ่ายกลางห้องมารวมให้ยอดเพี้ยน
+  if (typeFilter !== 'income' && topicFilter === 'all') {
+    matchingExps = state.expenses.filter(exp => {
+      if (searchKw) {
+        const hay = `${exp.title || ''} ${exp.note || ''} ${exp.date || ''}`.toLowerCase();
+        if (!hay.includes(searchKw)) return false;
+      }
+      return true;
+    });
+  }
+
+  // แยกยอดก่อนช่วงเวลา (ยอดยกมา) และยอดในรอบช่วงเวลาที่เลือก
+  const baseInitial = isFilteredSubset ? 0 : parseAmount(state.settings.initial_balance);
+  let prevInc = 0;
+  let prevExp = 0;
+  let periodTxs = [];
+  let periodExps = [];
+
+  if (state.reportRange === 'all') {
+    periodTxs = matchingTxs;
+    periodExps = matchingExps;
+  } else {
+    prevInc = matchingTxs.filter(t => t.date && t.date < startDate).reduce((s, t) => s + t.amount, 0);
+    prevExp = matchingExps.filter(e => e.date && e.date < startDate).reduce((s, e) => s + e.amount, 0);
+    periodTxs = matchingTxs.filter(t => t.date >= startDate && t.date <= endDate);
+    periodExps = matchingExps.filter(e => e.date >= startDate && e.date <= endDate);
+  }
+
+  const broughtForward = baseInitial + prevInc - prevExp;
   const periodTotalInc = periodTxs.reduce((s, t) => s + t.amount, 0);
   const periodTotalExp = periodExps.reduce((s, e) => s + e.amount, 0);
   const closingBalance = broughtForward + periodTotalInc - periodTotalExp;
+
+  // แสดงหัวกระดาษและป้ายกำกับเงื่อนไขที่กรองอยู่
+  document.getElementById('repHeaderSchool').textContent = `${state.settings.class_name} ${state.settings.school_name}`;
+  document.getElementById('repHeaderPeriod').textContent = periodTitle;
+
+  const condParts = [];
+  if (typeFilter === 'income') condParts.push('เฉพาะรายรับ');
+  if (typeFilter === 'expense') condParts.push('เฉพาะรายจ่าย');
+  if (topicFilter !== 'all') {
+    const selText = document.getElementById('repTopicFilter')?.selectedOptions?.[0]?.textContent || '';
+    condParts.push(`หัวข้อ: ${selText}`);
+  }
+  if (searchKw) condParts.push(`คำค้น: "${searchKw}"`);
+  document.getElementById('repHeaderCondition').textContent = condParts.length > 0
+    ? `เงื่อนไขตัวกรอง: ${condParts.join(' • ')}`
+    : 'เงื่อนไข: แสดงบัญชีรวมทั้งหมด (รายรับ-รายจ่าย)';
 
   document.getElementById('repBroughtForward').textContent = formatBahtDec(broughtForward);
   document.getElementById('repTotalIncome').textContent = formatBahtDec(periodTotalInc);
   document.getElementById('repTotalExpense').textContent = formatBahtDec(periodTotalExp);
   document.getElementById('repClosingBalance').textContent = formatBahtDec(closingBalance);
 
+  // สรุปรายรับแยกตามหัวข้อ (ตามเงื่อนไขที่กรอง)
   const catMap = {};
   periodTxs.forEach(tx => {
-    const topic = state.topics.find(tp => tp.topic_id === tx.topic_id);
-    const title = topic ? topic.title : 'รายรับอื่นๆ';
-    catMap[title] = (catMap[title] || 0) + tx.amount;
+    const title = getTopicTitle(tx);
+    if (!catMap[title]) catMap[title] = { amt: 0, count: 0 };
+    catMap[title].amt += tx.amount;
+    catMap[title].count += 1;
   });
+
   const catContainer = document.getElementById('repCategoryBreakdown');
   const catEntries = Object.entries(catMap);
   if (catEntries.length === 0) {
-    catContainer.innerHTML = `<p class="col-span-3 text-slate-400 text-[11px]">ไม่มีรายรับในช่วงเวลานี้</p>`;
+    catContainer.innerHTML = `<p class="col-span-3 text-slate-400 text-[11px]">ไม่มีรายรับตามเงื่อนไขในช่วงเวลานี้</p>`;
   } else {
-    catContainer.innerHTML = catEntries.map(([title, amt]) => `
-      <div class="flex justify-between items-center bg-white px-2 py-1 rounded-lg border border-slate-100">
-        <span class="text-slate-600 truncate pr-1">${escapeHtml(title)}</span>
-        <span class="font-semibold text-emerald-700 whitespace-nowrap">${formatBaht(amt)}</span>
+    catContainer.innerHTML = catEntries.map(([title, info]) => `
+      <div class="flex justify-between items-center bg-white px-2 py-1.5 rounded-lg border border-slate-100">
+        <span class="text-slate-600 truncate pr-1">${escapeHtml(title)} <span class="text-[10px] text-slate-400">(${info.count})</span></span>
+        <span class="font-semibold text-emerald-700 whitespace-nowrap">${formatBaht(info.amt)}</span>
       </div>
     `).join('');
   }
 
+  // สร้างรายการตารางสมุดเงินสด
   const ledger = [];
-  const groupedInc = {};
-  periodTxs.forEach(tx => {
-    const key = `${tx.date}__${tx.topic_id}`;
-    if (!groupedInc[key]) {
-      const topic = state.topics.find(tp => tp.topic_id === tx.topic_id);
-      groupedInc[key] = {
-        date: tx.date,
-        title: topic ? topic.title : 'รายรับทั่วไป',
-        count: 0,
-        income: 0,
+  if (viewMode === 'detailed') {
+    periodTxs.forEach(tx => {
+      ledger.push({
+        date: tx.date || '',
+        sortOrder: 1,
+        label: `[รับ] ${getTopicTitle(tx)} - ${getStudentDisplay(tx)}${tx.note ? ' (' + tx.note + ')' : ''}`,
+        income: tx.amount,
         expense: 0
-      };
-    }
-    groupedInc[key].count += 1;
-    groupedInc[key].income += tx.amount;
-  });
-
-  Object.values(groupedInc).forEach(g => {
-    ledger.push({
-      date: g.date,
-      label: `รับ${g.title} (${g.count} รายการ)`,
-      income: g.income,
-      expense: 0
+      });
     });
-  });
+  } else {
+    const groupedInc = {};
+    periodTxs.forEach(tx => {
+      const key = `${tx.date}__${tx.topic_id}`;
+      if (!groupedInc[key]) {
+        groupedInc[key] = {
+          date: tx.date || '',
+          title: getTopicTitle(tx),
+          count: 0,
+          income: 0
+        };
+      }
+      groupedInc[key].count += 1;
+      groupedInc[key].income += tx.amount;
+    });
+
+    Object.values(groupedInc).forEach(g => {
+      ledger.push({
+        date: g.date,
+        sortOrder: 1,
+        label: `รับ${g.title} (${g.count} รายการ)`,
+        income: g.income,
+        expense: 0
+      });
+    });
+  }
 
   periodExps.forEach(exp => {
     ledger.push({
-      date: exp.date,
-      label: `${exp.title}${exp.note ? ' (' + exp.note + ')' : ''}`,
+      date: exp.date || '',
+      sortOrder: 2,
+      label: `[จ่าย] ${exp.title}${exp.note ? ' (' + exp.note + ')' : ''}`,
       income: 0,
       expense: exp.amount
     });
   });
 
-  ledger.sort((a, b) => a.date.localeCompare(b.date));
+  ledger.sort((a, b) => {
+    const cmp = (a.date || '').localeCompare(b.date || '');
+    return cmp !== 0 ? cmp : a.sortOrder - b.sortOrder;
+  });
 
   let runningBal = broughtForward;
   let rowsHtml = `
     <tr class="bg-slate-50/70 font-medium text-slate-600">
       <td class="py-2 px-2 whitespace-nowrap">-</td>
-      <td class="py-2 px-2">ยอดยกมา</td>
+      <td class="py-2 px-2">${isFilteredSubset ? 'ยอดยกมา (ตามเงื่อนไขที่กรอง)' : 'ยอดยกมา'}</td>
       <td class="py-2 px-2 text-right">-</td>
       <td class="py-2 px-2 text-right">-</td>
       <td class="py-2 px-2 text-right font-semibold">${formatNumberDec(runningBal)}</td>
@@ -914,7 +1150,7 @@ function renderReport() {
   if (ledger.length === 0) {
     rowsHtml += `
       <tr>
-        <td colspan="5" class="py-4 text-center text-slate-400">ไม่มีรายการเคลื่อนไหวในช่วงเวลานี้</td>
+        <td colspan="5" class="py-4 text-center text-slate-400">ไม่มีรายการเคลื่อนไหวตามเงื่อนไขที่เลือก</td>
       </tr>
     `;
   } else {
@@ -934,7 +1170,7 @@ function renderReport() {
 
   rowsHtml += `
     <tr class="bg-sky-50/70 font-bold text-slate-800 border-t-2 border-sky-200">
-      <td colspan="2" class="py-2 px-2 text-right">รวมยอดช่วงนี้ / คงเหลือสุทธิ</td>
+      <td colspan="2" class="py-2 px-2 text-right">รวมตามเงื่อนไข (${periodTxs.length} รายรับ / ${periodExps.length} รายจ่าย) • คงเหลือสุทธิ</td>
       <td class="py-2 px-2 text-right text-emerald-700">${formatNumberDec(periodTotalInc)}</td>
       <td class="py-2 px-2 text-right text-rose-600">${formatNumberDec(periodTotalExp)}</td>
       <td class="py-2 px-2 text-right text-sky-800">${formatNumberDec(closingBalance)}</td>
@@ -945,22 +1181,40 @@ function renderReport() {
 }
 
 // ==========================================
-// TAB 4: EXPENSES (ค่าใช้จ่าย)
+// TAB 4: EXPENSES (ค่าใช้จ่าย + ตัวกรอง)
 // ==========================================
 function renderExpenses() {
   const container = document.getElementById('expenseListContainer');
-  const sorted = [...state.expenses].sort((a, b) => b.date.localeCompare(a.date));
+  const summaryEl = document.getElementById('expFilteredSummary');
+  const periodFilter = document.getElementById('expPeriodFilter')?.value || 'all';
+  const searchKw = (document.getElementById('expSearchInput')?.value || '').trim().toLowerCase();
 
-  if (sorted.length === 0) {
-    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ยังไม่มีรายการค่าใช้จ่าย</div>`;
+  const filtered = state.expenses
+    .filter(exp => {
+      if (!isDateInPeriod(exp.date, periodFilter)) return false;
+      if (searchKw) {
+        const hay = `${exp.title} ${exp.note || ''} ${exp.date || ''}`.toLowerCase();
+        if (!hay.includes(searchKw)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+  const sumFiltered = filtered.reduce((s, e) => s + e.amount, 0);
+  if (summaryEl) {
+    summaryEl.innerHTML = `แสดง <strong>${filtered.length}</strong> รายการ • รวมเป็นเงิน <strong class="text-rose-600">${formatBahtDec(sumFiltered)}</strong>`;
+  }
+
+  if (filtered.length === 0) {
+    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ไม่พบรายการค่าใช้จ่ายตามตัวกรอง</div>`;
     return;
   }
 
-  container.innerHTML = sorted.map(exp => `
+  container.innerHTML = filtered.map(exp => `
     <div class="soft-card px-3 py-2.5 flex items-center justify-between">
       <div>
         <p class="text-sm font-semibold text-slate-700 leading-tight">${escapeHtml(exp.title)}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">${exp.date}${exp.note ? ' • ' + escapeHtml(exp.note) : ''}</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">${formatThaiDate(exp.date)}${exp.note ? ' • ' + escapeHtml(exp.note) : ''}</p>
       </div>
       <div class="flex items-center gap-2">
         <span class="text-sm font-bold text-rose-600">-${formatBaht(exp.amount)}</span>
@@ -991,17 +1245,18 @@ async function openAddExpenseModal() {
     cancelButtonText: 'ยกเลิก',
     confirmButtonColor: '#60A5FA',
     preConfirm: () => {
-      const title = document.getElementById('exp-title').value.trim();
-      const amount = Number(document.getElementById('exp-amount').value);
-      if (!title || !amount || amount <= 0) {
+      const popup = Swal.getPopup();
+      const title = popup.querySelector('#exp-title').value.trim();
+      const amount = parseAmount(popup.querySelector('#exp-amount').value);
+      if (!title || amount <= 0) {
         Swal.showValidationMessage('กรุณากรอกรายการและจำนวนเงินให้ครบถ้วน');
         return false;
       }
       return {
-        date: document.getElementById('exp-date').value,
+        date: popup.querySelector('#exp-date').value,
         title,
         amount,
-        note: document.getElementById('exp-note').value.trim()
+        note: popup.querySelector('#exp-note').value.trim()
       };
     }
   });
@@ -1026,10 +1281,29 @@ async function deleteExpense(expId) {
 }
 
 // ==========================================
-// TAB 5: TOPICS (หัวข้อเก็บเงิน + แสดงรายชื่อ + ลบ + แบ่งหน้า 10 รายการ)
+// TAB 5: TOPICS (หัวข้อเก็บเงิน + ตัวกรอง + แสดงรายชื่อ + ลบ + แบ่งหน้า 10 รายการ)
 // ==========================================
+function onTopicFilterChange() {
+  state.topicPage = 1;
+  renderTopics();
+}
+
+function getFilteredTopics() {
+  const filterVal = document.getElementById('topicTypeFilter')?.value || 'all';
+  const searchKw = (document.getElementById('topicSearchInput')?.value || '').trim().toLowerCase();
+
+  return state.topics.filter(t => {
+    if (filterVal === 'active' && !t.is_active) return false;
+    if (filterVal === 'inactive' && t.is_active) return false;
+    if (['individual', 'recurring', 'onetime'].includes(filterVal) && t.type !== filterVal) return false;
+    if (searchKw && !t.title.toLowerCase().includes(searchKw)) return false;
+    return true;
+  });
+}
+
 function setTopicPage(page) {
-  const totalPages = Math.max(1, Math.ceil(state.topics.length / state.topicsPerPage));
+  const filtered = getFilteredTopics();
+  const totalPages = Math.max(1, Math.ceil(filtered.length / state.topicsPerPage));
   state.topicPage = Math.min(Math.max(1, page), totalPages);
   renderTopics();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1040,13 +1314,15 @@ function renderTopics() {
   const paginationEl = document.getElementById('topicPagination');
   const countEl = document.getElementById('topicTotalCount');
 
-  const totalTopics = state.topics.length;
+  const filteredTopics = getFilteredTopics();
+  const totalTopics = filteredTopics.length;
+
   if (countEl) {
-    countEl.textContent = totalTopics > 0 ? `(ทั้งหมด ${totalTopics} รายการ)` : '';
+    countEl.textContent = state.topics.length > 0 ? `(แสดง ${totalTopics} จาก ${state.topics.length} รายการ)` : '';
   }
 
   if (totalTopics === 0) {
-    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ยังไม่มีหัวข้อการเก็บเงิน</div>`;
+    container.innerHTML = `<div class="soft-card p-5 text-center text-xs text-slate-400">ไม่พบหัวข้อการเก็บเงินตามตัวกรอง</div>`;
     if (paginationEl) paginationEl.innerHTML = '';
     return;
   }
@@ -1056,7 +1332,7 @@ function renderTopics() {
   if (state.topicPage < 1) state.topicPage = 1;
 
   const startIdx = (state.topicPage - 1) * state.topicsPerPage;
-  const pageTopics = state.topics.slice(startIdx, startIdx + state.topicsPerPage);
+  const pageTopics = filteredTopics.slice(startIdx, startIdx + state.topicsPerPage);
   const todayStr = getTodayStr();
 
   container.innerHTML = pageTopics.map(t => {
@@ -1064,6 +1340,9 @@ function renderTopics() {
     const paidMap = getPaidMapForTopic(t, todayStr);
     const paidCount = targetStudents.filter(s => Boolean(paidMap[s.student_id])).length;
     const unpaidCount = targetStudents.length - paidCount;
+    const topicCollectedTotal = state.transactions
+      .filter(tx => tx.topic_id === t.topic_id && tx.status === 'paid')
+      .reduce((s, tx) => s + tx.amount, 0);
 
     let typeLabel = 'รายการเฉพาะกิจ';
     let badgeClass = 'bg-amber-50 text-amber-700';
@@ -1075,7 +1354,6 @@ function renderTopics() {
       badgeClass = 'bg-purple-50 text-purple-700';
     }
 
-    // แสดงรายชื่อนักเรียนที่ต้องจ่ายในหัวข้อเฉพาะรายบุคคล
     let targetsHtml = '';
     if (t.type === 'individual') {
       if (targetStudents.length === 0) {
@@ -1121,7 +1399,9 @@ function renderTopics() {
               <p class="text-sm font-semibold text-slate-700">${escapeHtml(t.title)}</p>
               <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium ${badgeClass}">${typeLabel}</span>
             </div>
-            <p class="text-[11px] text-slate-500 mt-0.5">ยอดมาตรฐาน: <strong>${formatBaht(t.amount)}</strong></p>
+            <p class="text-[11px] text-slate-500 mt-0.5">
+              ยอดมาตรฐาน: <strong>${formatBaht(t.amount)}</strong> • เก็บสะสมแล้ว: <strong class="text-emerald-600">${formatBaht(topicCollectedTotal)}</strong>
+            </p>
           </div>
           <div class="flex items-center gap-1 shrink-0">
             ${t.type === 'individual' ? `
@@ -1145,7 +1425,6 @@ function renderTopics() {
     `;
   }).join('');
 
-  // แสดงแถบแบ่งหน้าเมื่อมีมากกว่า 1 หน้า (เกิน 10 รายการ)
   if (paginationEl) {
     if (totalPages <= 1) {
       paginationEl.innerHTML = '';
@@ -1267,14 +1546,14 @@ async function openTopicModal(topicId = null) {
       const popup = Swal.getPopup();
       const title = popup.querySelector('#top-title').value.trim();
       const amountRaw = popup.querySelector('#top-amount').value.trim();
-      const amount = Number(amountRaw);
+      const amount = parseAmount(amountRaw);
       const type = popup.querySelector('#top-type').value;
       const frequency = type === 'recurring' ? popup.querySelector('#top-freq').value : 'none';
       const target_students = type === 'individual'
         ? Array.from(popup.querySelectorAll('.modal-top-stu-cb:checked')).map(cb => String(cb.value).trim())
         : [];
 
-      if (!title || amountRaw === '' || isNaN(amount) || amount < 0) {
+      if (!title || amountRaw === '' || amount < 0) {
         Swal.showValidationMessage('กรุณากรอกชื่อหัวข้อและจำนวนเงินให้ถูกต้อง');
         return false;
       }
@@ -1369,8 +1648,9 @@ async function openStudentModal(studentId = null) {
     cancelButtonText: 'ยกเลิก',
     confirmButtonColor: '#60A5FA',
     preConfirm: () => {
-      const number = Number(document.getElementById('stu-num').value);
-      const name = document.getElementById('stu-name').value.trim();
+      const popup = Swal.getPopup();
+      const number = parseAmount(popup.querySelector('#stu-num').value);
+      const name = popup.querySelector('#stu-name').value.trim();
       if (!number || !name) {
         Swal.showValidationMessage('กรุณากรอกเลขที่และชื่อ-นามสกุล');
         return false;
@@ -1435,7 +1715,7 @@ async function deleteStudent(studentId) {
 function showStudentHistory(studentId) {
   const student = state.students.find(s => s.student_id === studentId);
   if (!student) return;
-  const txs = state.transactions.filter(t => t.student_id === studentId && t.status === 'paid').sort((a, b) => b.date.localeCompare(a.date));
+  const txs = state.transactions.filter(t => t.student_id === studentId && t.status === 'paid').sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const totalPaid = txs.reduce((s, t) => s + t.amount, 0);
 
   const pendingTopics = state.topics.filter(tp => tp.is_active && getUnpaidStudentsForTopic(tp, getTodayStr()).some(u => u.student_id === studentId));
@@ -1449,18 +1729,15 @@ function showStudentHistory(studentId) {
 
   const listHtml = txs.length === 0
     ? '<p class="text-sm text-slate-400 py-4">ยังไม่มีประวัติการจ่ายเงิน</p>'
-    : `<div class="max-h-52 overflow-y-auto space-y-1.5 text-left mt-3">${txs.map(tx => {
-        const topic = state.topics.find(tp => tp.topic_id === tx.topic_id);
-        return `
+    : `<div class="max-h-52 overflow-y-auto space-y-1.5 text-left mt-3">${txs.map(tx => `
           <div class="flex justify-between items-center p-2 rounded-xl bg-slate-50 text-xs">
             <div>
-              <p class="font-medium text-slate-700">${escapeHtml(topic ? topic.title : 'รายการทั่วไป')}</p>
-              <p class="text-slate-400">${tx.date}</p>
+              <p class="font-medium text-slate-700">${escapeHtml(getTopicTitle(tx))}</p>
+              <p class="text-slate-400">${formatThaiDate(tx.date)}</p>
             </div>
             <span class="font-semibold text-emerald-600">+${formatBaht(tx.amount)}</span>
           </div>
-        `;
-      }).join('')}</div>`;
+        `).join('')}</div>`;
 
   Swal.fire({
     title: `เลขที่ ${student.number} ${student.name}`,
@@ -1475,8 +1752,38 @@ function showStudentHistory(studentId) {
 }
 
 // ==========================================
-// Helper Functions (วันที่ & การคำนวณ)
+// Helper Functions (แปลงวันที่, ตัวเลข & รูปแบบแสดงผล)
 // ==========================================
+function parseAmount(val) {
+  if (typeof val === 'number') return isFinite(val) ? val : 0;
+  if (val === null || val === undefined) return 0;
+  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  const num = parseFloat(cleaned);
+  return isFinite(num) ? num : 0;
+}
+
+function normalizeDateStr(val) {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (!str) return '';
+
+  let m1 = str.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (m1) {
+    let y = Number(m1[1]);
+    if (y >= 2400) y -= 543;
+    return `${y}-${String(Number(m1[2])).padStart(2, '0')}-${String(Number(m1[3])).padStart(2, '0')}`;
+  }
+
+  let m2 = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (m2) {
+    let y = Number(m2[3]);
+    if (y >= 2400) y -= 543;
+    return `${y}-${String(Number(m2[2])).padStart(2, '0')}-${String(Number(m2[1])).padStart(2, '0')}`;
+  }
+
+  return str;
+}
+
 function getTodayStr() {
   const d = new Date();
   const offset = d.getTimezoneOffset() * 60000;
@@ -1484,7 +1791,8 @@ function getTodayStr() {
 }
 
 function getWeekRange(dateStr) {
-  const d = new Date(dateStr + 'T00:00:00');
+  const clean = normalizeDateStr(dateStr) || getTodayStr();
+  const d = new Date(clean + 'T00:00:00');
   const day = d.getDay();
   const diffToMon = day === 0 ? -6 : 1 - day;
   const mon = new Date(d);
@@ -1499,6 +1807,8 @@ function getWeekRange(dateStr) {
 }
 
 function isDateInPeriod(dateStr, period) {
+  if (period === 'all') return true;
+  if (!dateStr) return false;
   const today = getTodayStr();
   if (period === 'today') return dateStr === today;
   if (period === 'week') {
@@ -1512,27 +1822,36 @@ function isDateInPeriod(dateStr, period) {
 }
 
 function formatBaht(num) {
-  return '฿' + Number(num || 0).toLocaleString('th-TH');
+  return '฿' + parseAmount(num).toLocaleString('th-TH');
 }
 
 function formatBahtDec(num) {
-  return '฿' + Number(num || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return '฿' + parseAmount(num).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function formatNumberDec(num) {
-  return Number(num || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return parseAmount(num).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function formatShortDate(dateStr) {
-  if (!dateStr) return '-';
-  const [y, m, d] = dateStr.split('-');
+  const clean = normalizeDateStr(dateStr);
+  if (!clean || !clean.includes('-')) return '-';
+  const [y, m, d] = clean.split('-');
   return `${d}/${m}/${(Number(y) + 543).toString().slice(-2)}`;
 }
 
 function formatThaiDate(dateStr) {
-  if (!dateStr) return '-';
-  const [y, m, d] = dateStr.split('-');
+  const clean = normalizeDateStr(dateStr);
+  if (!clean || !clean.includes('-')) return '-';
+  const [y, m, d] = clean.split('-');
   return `${d}/${m}/${Number(y) + 543}`;
+}
+
+function formatThaiMonthYear(ymStr) {
+  if (!ymStr || !ymStr.includes('-')) return ymStr || '-';
+  const months = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+  const [y, m] = ymStr.split('-');
+  return `${months[Number(m) - 1] || m} พ.ศ. ${Number(y) + 543}`;
 }
 
 function escapeHtml(str) {
