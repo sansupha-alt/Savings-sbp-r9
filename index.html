@@ -53,7 +53,7 @@
   <!-- Loading Overlay -->
   <div id="loadingOverlay" class="fixed inset-0 bg-white/80 backdrop-blur-sm z-50 flex flex-col items-center justify-center transition-opacity">
     <div class="w-9 h-9 border-4 border-sky-200 border-t-sky-500 rounded-full animate-spin mb-2.5"></div>
-    <p class="text-xs text-slate-500 font-medium">กำลังโหลดข้อมูลห้องเรียน...</p>
+    <p class="text-xs text-slate-500 font-medium">กำลังประมวลผลข้อมูลห้องเรียน...</p>
   </div>
 
   <!-- Top Header -->
@@ -70,6 +70,10 @@
       </div>
 
       <div class="flex items-center gap-1.5">
+        <button id="btnSyncSheet" onclick="syncAndRepairSheet()" title="ซิงค์และจัดระเบียบตาราง Google Sheets" class="hidden items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium bg-amber-50 text-amber-700 hover:bg-amber-100 active:scale-95 transition">
+          <i data-lucide="database" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">ซิงค์ Sheet</span>
+        </button>
         <button onclick="fetchAllData(true)" title="รีเฟรชข้อมูล" class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 active:scale-95 transition">
           <i data-lucide="refresh-cw" class="w-4 h-4"></i>
         </button>
@@ -90,12 +94,13 @@
       <div class="pastel-hero rounded-2xl p-4 text-white shadow-md shadow-sky-200/50 relative overflow-hidden">
         <div class="absolute -right-6 -top-6 w-28 h-28 bg-white/15 rounded-full"></div>
         <div class="absolute -right-2 -bottom-10 w-20 h-20 bg-white/10 rounded-full"></div>
-        <p class="text-sky-50 text-xs font-normal">ยอดเงินคงเหลือสุทธิ</p>
+        <p class="text-sky-50 text-xs font-normal">ยอดเงินคงเหลือสุทธิ (ตรงตามฐานข้อมูล Sheet)</p>
         <h2 id="dashNetBalance" class="text-3xl font-bold mt-0.5 tracking-tight">฿0</h2>
-        <div class="flex items-center gap-3 mt-2.5 pt-2 border-t border-white/20 text-xs text-sky-50">
-          <span>รายรับสะสม: <strong id="dashTotalIncome" class="text-white">฿0</strong></span>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2.5 pt-2 border-t border-white/20 text-xs text-sky-50">
+          <span id="dashInitialNote" class="hidden">ยอดยกมาตั้งต้น: <strong class="text-white">฿0</strong> •</span>
+          <span>รวมรายรับสะสม: <strong id="dashTotalIncome" class="text-white">฿0</strong></span>
           <span>•</span>
-          <span>รายจ่ายสะสม: <strong id="dashTotalExpense" class="text-white">฿0</strong></span>
+          <span>รวมรายจ่ายสะสม: <strong id="dashTotalExpense" class="text-white">฿0</strong></span>
         </div>
       </div>
 
@@ -105,38 +110,42 @@
           <button onclick="setDashPeriod('today')" id="period-today" class="period-btn flex-1 py-1 text-xs font-medium rounded-md transition bg-white text-sky-600 shadow-sm">วันนี้</button>
           <button onclick="setDashPeriod('week')" id="period-week" class="period-btn flex-1 py-1 text-xs font-medium rounded-md transition text-slate-500">สัปดาห์นี้</button>
           <button onclick="setDashPeriod('month')" id="period-month" class="period-btn flex-1 py-1 text-xs font-medium rounded-md transition text-slate-500">เดือนนี้</button>
+          <button onclick="setDashPeriod('all')" id="period-all" class="period-btn flex-1 py-1 text-xs font-medium rounded-md transition text-slate-500">ทั้งหมด</button>
         </div>
 
         <div class="grid grid-cols-2 gap-2">
           <div class="bg-[#DCFCE7]/60 rounded-xl p-2.5 border border-emerald-100">
             <div class="flex items-center gap-1 text-emerald-700 text-[11px] font-medium">
-              <i data-lucide="arrow-down-left" class="w-3.5 h-3.5"></i> รายรับช่วงนี้
+              <i data-lucide="arrow-down-left" class="w-3.5 h-3.5"></i> รายรับตามช่วงที่เลือก
             </div>
             <p id="dashPeriodIncome" class="text-lg font-bold text-emerald-800 mt-0.5">฿0</p>
           </div>
           <div class="bg-[#FFE4E6]/60 rounded-xl p-2.5 border border-rose-100">
             <div class="flex items-center gap-1 text-rose-700 text-[11px] font-medium">
-              <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i> รายจ่ายช่วงนี้
+              <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i> รายจ่ายตามช่วงที่เลือก
             </div>
             <p id="dashPeriodExpense" class="text-lg font-bold text-rose-800 mt-0.5">฿0</p>
           </div>
         </div>
 
-        <!-- สรุปยอดที่เก็บได้แยกตามหัวข้อในสัปดาห์นี้ -->
+        <!-- สรุปยอดที่เก็บได้แยกตามหัวข้อตามช่วงเวลาที่เลือก -->
         <div class="pt-1 border-t border-slate-100">
-          <p class="text-[11px] font-medium text-slate-500 mb-1.5">สรุปยอดที่เก็บได้สัปดาห์นี้ (แยกตามหัวข้อ)</p>
-          <div id="weeklyTopicSummary" class="grid grid-cols-3 gap-1.5"></div>
+          <p id="dashPeriodTopicTitle" class="text-[11px] font-medium text-slate-500 mb-1.5">สรุปรายรับแยกตามหัวข้อ (วันนี้)</p>
+          <div id="weeklyTopicSummary" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5"></div>
         </div>
       </div>
 
-      <!-- Unpaid Notifications -->
+      <!-- Unpaid Notifications + Topic Filter -->
       <div class="space-y-2">
-        <div class="flex items-center justify-between px-1">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
           <h3 class="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <span class="w-2 h-2 rounded-full bg-rose-400"></span>
             แจ้งเตือนรายการค้างชำระ
+            <span id="unpaidSummaryCount" class="text-[11px] font-normal text-slate-400"></span>
           </h3>
-          <span id="unpaidSummaryCount" class="text-[11px] text-slate-400"></span>
+          <select id="dashUnpaidTopicFilter" onchange="renderDashboard()" class="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-300">
+            <option value="all">แสดงทุกหัวข้อที่เปิดเก็บ</option>
+          </select>
         </div>
         <div id="unpaidListContainer" class="space-y-2"></div>
       </div>
@@ -167,7 +176,12 @@
           </button>
         </div>
 
-        <!-- Status Filter -->
+        <!-- ค้นหาและตัวกรองสถานะการจ่าย -->
+        <div class="relative">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2"></i>
+          <input type="text" id="collectSearchInput" oninput="renderCollectList()" placeholder="กรองชื่อหรือเลขที่นักเรียน..." class="w-full pl-8 pr-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-sky-300">
+        </div>
+
         <div class="flex gap-1.5">
           <button onclick="setCollectFilter('unpaid')" id="cfilter-unpaid" class="cfilter-btn flex-1 py-1 rounded-lg text-xs font-medium bg-sky-100 text-sky-800 border border-sky-200">ยังไม่จ่าย</button>
           <button onclick="setCollectFilter('paid')" id="cfilter-paid" class="cfilter-btn flex-1 py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200">จ่ายแล้ว</button>
@@ -190,24 +204,39 @@
 
     <!-- ==================== TAB 3: ACCOUNTING REPORT ==================== -->
     <section id="tab-report" class="tab-content hidden space-y-3">
+      <!-- แผงตัวกรองรายงานสรุปบัญชี -->
       <div class="soft-card p-3 space-y-2.5 no-print">
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <h3 class="text-sm font-semibold text-slate-700 flex items-center gap-1.5">
-            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-sky-600"></i> รายงานสรุปบัญชี
+            <i data-lucide="sliders-horizontal" class="w-4 h-4 text-sky-600"></i> ตัวกรองรายงานสรุปบัญชี
           </h3>
-          <button onclick="window.print()" class="flex items-center gap-1 px-3 py-1.5 rounded-lg pastel-hero text-white text-xs font-medium shadow-sm active:scale-95 transition">
-            <i data-lucide="printer" class="w-3.5 h-3.5"></i> พิมพ์ / PDF (A4)
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button onclick="resetReportFilters()" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium hover:bg-slate-200 transition">
+              ล้างตัวกรอง
+            </button>
+            <button onclick="window.print()" class="flex items-center gap-1 px-3 py-1.5 rounded-lg pastel-hero text-white text-xs font-medium shadow-sm active:scale-95 transition">
+              <i data-lucide="printer" class="w-3.5 h-3.5"></i> พิมพ์ / PDF (A4)
+            </button>
+          </div>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-          <button onclick="setReportRange('week')" id="rep-btn-week" class="rep-btn py-1 rounded-lg text-xs font-medium bg-sky-100 text-sky-800 border border-sky-200">สัปดาห์นี้</button>
-          <button onclick="setReportRange('month')" id="rep-btn-month" class="rep-btn py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200">เดือนนี้</button>
-          <button onclick="setReportRange('all')" id="rep-btn-all" class="rep-btn py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200">ทั้งหมด</button>
-          <button onclick="setReportRange('custom')" id="rep-btn-custom" class="rep-btn py-1 rounded-lg text-xs font-medium bg-slate-50 text-slate-500 border border-slate-200">กำหนดเอง</button>
+        <!-- ปุ่มเลือกช่วงเวลา -->
+        <div class="grid grid-cols-5 gap-1">
+          <button onclick="setReportRange('today')" id="rep-btn-today" class="rep-btn py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200">วันนี้</button>
+          <button onclick="setReportRange('week')" id="rep-btn-week" class="rep-btn py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200">สัปดาห์นี้</button>
+          <button onclick="setReportRange('month')" id="rep-btn-month" class="rep-btn py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200">รายเดือน</button>
+          <button onclick="setReportRange('all')" id="rep-btn-all" class="rep-btn py-1 rounded-lg text-[11px] font-medium bg-sky-100 text-sky-800 border border-sky-200">ทั้งหมด</button>
+          <button onclick="setReportRange('custom')" id="rep-btn-custom" class="rep-btn py-1 rounded-lg text-[11px] font-medium bg-slate-50 text-slate-500 border border-slate-200">กำหนดเอง</button>
         </div>
 
-        <div id="reportCustomDates" class="hidden grid-cols-2 gap-2 pt-1">
+        <!-- ตัวเลือกเดือน -->
+        <div id="reportMonthWrap" class="hidden pt-0.5">
+          <label class="block text-[10px] text-slate-400 mb-0.5">เลือกเดือนและปี</label>
+          <input type="month" id="repMonthInput" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+        </div>
+
+        <!-- ตัวเลือกกำหนดช่วงวันเอง -->
+        <div id="reportCustomDates" class="hidden grid-cols-2 gap-2 pt-0.5">
           <div>
             <label class="block text-[10px] text-slate-400">ตั้งแต่วันที่</label>
             <input type="date" id="repStartDate" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs">
@@ -217,13 +246,45 @@
             <input type="date" id="repEndDate" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs">
           </div>
         </div>
+
+        <!-- ตัวกรองประเภท, หัวข้อ และรูปแบบการแสดงตาราง -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 border-t border-slate-100">
+          <div>
+            <label class="block text-[10px] text-slate-400 mb-0.5">ประเภทรายการ</label>
+            <select id="repTypeFilter" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none">
+              <option value="all">ทั้งหมด (รายรับ-รายจ่าย)</option>
+              <option value="income">เฉพาะรายรับ</option>
+              <option value="expense">เฉพาะรายจ่าย</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-400 mb-0.5">กรองตามหัวข้อรายรับ</label>
+            <select id="repTopicFilter" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none">
+              <option value="all">ทุกหัวข้อรายรับ</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-400 mb-0.5">รูปแบบตารางบัญชี</label>
+            <select id="repViewMode" onchange="renderReport()" class="w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs text-slate-700 focus:outline-none">
+              <option value="grouped">สรุปรวมรายวันตามหัวข้อ</option>
+              <option value="detailed">ละเอียดทุกรายการ (เทียบ Sheet)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="relative">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2"></i>
+          <input type="text" id="repSearchInput" oninput="renderReport()" placeholder="ค้นหาชื่อรายการ, ชื่อนักเรียน หรือหมายเหตุ..." class="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-sky-300">
+        </div>
       </div>
 
+      <!-- เอกสารรายงานสรุปบัญชี -->
       <div class="soft-card p-4 space-y-4">
         <div class="text-center border-b border-slate-200 pb-3">
           <h2 class="text-base font-bold text-slate-800">รายงานสรุปบัญชีรายรับ-รายจ่ายเงินห้องเรียน</h2>
           <p id="repHeaderSchool" class="text-xs text-slate-600 mt-0.5">ม.ปลาย ห้อง 9 โรงเรียนเศรษฐบุตรบำเพ็ญ</p>
-          <p id="repHeaderPeriod" class="text-[11px] text-slate-400 mt-0.5"></p>
+          <p id="repHeaderPeriod" class="text-[11px] text-slate-500 mt-0.5"></p>
+          <p id="repHeaderCondition" class="text-[11px] text-sky-700 font-medium mt-0.5"></p>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
@@ -246,7 +307,7 @@
         </div>
 
         <div class="bg-slate-50/70 rounded-xl p-2.5 border border-slate-100">
-          <p class="text-[11px] font-semibold text-slate-600 mb-1.5">สรุปรายรับแยกตามประเภทในช่วงเวลานี้</p>
+          <p class="text-[11px] font-semibold text-slate-600 mb-1.5">สรุปรายรับแยกตามหัวข้อ (ตามเงื่อนไขที่เลือก)</p>
           <div id="repCategoryBreakdown" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs"></div>
         </div>
 
@@ -283,11 +344,29 @@
     <!-- ==================== TAB 4: EXPENSES ==================== -->
     <section id="tab-expenses" class="tab-content hidden space-y-2.5">
       <div class="flex items-center justify-between px-1">
-        <h3 class="text-sm font-semibold text-slate-700">ประวัติค่าใช้จ่ายห้อง</h3>
+        <div>
+          <h3 class="text-sm font-semibold text-slate-700">ประวัติค่าใช้จ่ายห้อง</h3>
+          <p id="expFilteredSummary" class="text-[11px] text-slate-500"></p>
+        </div>
         <button id="btnAddExpense" onclick="openAddExpenseModal()" class="hidden items-center gap-1 px-3 py-1.5 rounded-lg pastel-hero text-white text-xs font-medium shadow-sm active:scale-95 transition">
           <i data-lucide="plus" class="w-3.5 h-3.5"></i> บันทึกรายจ่าย
         </button>
       </div>
+
+      <!-- ตัวกรองหน้ารายจ่าย -->
+      <div class="soft-card p-2.5 flex flex-wrap gap-2 items-center">
+        <select id="expPeriodFilter" onchange="renderExpenses()" class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none">
+          <option value="all">ทุกช่วงเวลา</option>
+          <option value="month">เดือนนี้</option>
+          <option value="week">สัปดาห์นี้</option>
+          <option value="today">วันนี้</option>
+        </select>
+        <div class="relative flex-1 min-w-[150px]">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2"></i>
+          <input type="text" id="expSearchInput" oninput="renderExpenses()" placeholder="ค้นหารายการรายจ่ายหรือหมายเหตุ..." class="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-sky-300">
+        </div>
+      </div>
+
       <div id="expenseListContainer" class="space-y-1.5"></div>
     </section>
 
@@ -302,6 +381,23 @@
           <i data-lucide="plus" class="w-3.5 h-3.5"></i> เพิ่มหัวข้อ
         </button>
       </div>
+
+      <!-- ตัวกรองหน้าหัวข้อ -->
+      <div class="soft-card p-2.5 flex flex-wrap gap-2 items-center">
+        <select id="topicTypeFilter" onchange="onTopicFilterChange()" class="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none">
+          <option value="all">ทุกสถานะ/ประเภท</option>
+          <option value="active">เฉพาะที่เปิดอยู่</option>
+          <option value="inactive">เฉพาะที่ปิดแล้ว</option>
+          <option value="individual">เฉพาะรายบุคคล</option>
+          <option value="recurring">เฉพาะเก็บประจำ</option>
+          <option value="onetime">เฉพาะกิจ</option>
+        </select>
+        <div class="relative flex-1 min-w-[150px]">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2"></i>
+          <input type="text" id="topicSearchInput" oninput="onTopicFilterChange()" placeholder="ค้นหาชื่อหัวข้อ..." class="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-sky-300">
+        </div>
+      </div>
+
       <div id="topicListContainer" class="space-y-2"></div>
       <div id="topicPagination" class="pt-1"></div>
     </section>
