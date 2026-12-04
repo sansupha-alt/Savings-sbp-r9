@@ -160,13 +160,15 @@
           </div>
         </div>
 
-        <!-- โหมดการบันทึกสำหรับหัวข้อรายบุคคล (ค่าเวร/ค่าคำหยาบ) -->
-        <div id="individualModeBar" class="hidden bg-amber-50/80 border border-amber-200/70 rounded-lg p-2 flex items-center justify-between gap-2">
-          <span class="text-[11px] text-amber-800 font-medium">โหมดค่าปรับรายบุคคล:</span>
-          <div class="flex bg-white p-0.5 rounded-md border border-amber-200">
-            <button onclick="setIndividualRecordStatus('paid')" id="ind-status-paid" class="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500 text-white transition">จ่ายทันที</button>
-            <button onclick="setIndividualRecordStatus('unpaid')" id="ind-status-unpaid" class="px-2 py-0.5 rounded text-[11px] font-medium text-slate-500 transition">ลงค้างชำระ</button>
+        <!-- แถบจัดการเฉพาะหัวข้อรายบุคคล (เลือกนักเรียนที่ต้องจ่ายในรายการนี้) -->
+        <div id="individualModeBar" class="hidden bg-purple-50/80 border border-purple-200/80 rounded-lg p-2 flex items-center justify-between gap-2">
+          <div class="text-[11px] text-purple-900">
+            <span class="font-semibold">เก็บเฉพาะรายบุคคล</span>
+            <span id="indAssignedCount" class="text-purple-600 ml-1">(เลือกไว้ 0 คน)</span>
           </div>
+          <button onclick="openTargetStudentsModal()" class="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-600 text-white text-[11px] font-medium hover:bg-purple-700 active:scale-95 transition shadow-sm">
+            <i data-lucide="user-check" class="w-3.5 h-3.5"></i> เลือกนักเรียนที่ต้องจ่าย
+          </button>
         </div>
 
         <!-- Status Filter -->
@@ -184,7 +186,7 @@
       <!-- Floating Batch Save Bar -->
       <div id="batchSaveBar" class="fixed bottom-16 left-3 right-3 max-w-2xl mx-auto hidden z-30 no-print">
         <button onclick="submitBatchTransactions()" class="w-full py-2.5 px-4 rounded-xl pastel-hero text-white font-semibold shadow-lg shadow-sky-300/60 flex items-center justify-between active:scale-[0.98] transition">
-          <span id="batchSaveText" class="text-xs sm:text-sm">บันทึกข้อมูล (0 คน)</span>
+          <span id="batchSaveText" class="text-xs sm:text-sm">บันทึกการรับเงิน (0 คน)</span>
           <span class="flex items-center gap-1 text-xs bg-white/20 px-2.5 py-1 rounded-lg">
             บันทึกเลย <i data-lucide="check" class="w-3.5 h-3.5"></i>
           </span>
@@ -192,7 +194,7 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 3: ACCOUNTING REPORT (ใหม่) ==================== -->
+    <!-- ==================== TAB 3: ACCOUNTING REPORT ==================== -->
     <section id="tab-report" class="tab-content hidden space-y-3">
       <!-- ตัวกรองช่วงเวลาและปุ่มพิมพ์ -->
       <div class="soft-card p-3 space-y-2.5 no-print">
@@ -226,14 +228,12 @@
 
       <!-- เอกสารรายงานบัญชีสไตล์นักบัญชี -->
       <div class="soft-card p-4 space-y-4">
-        <!-- หัวเอกสาร -->
         <div class="text-center border-b border-slate-200 pb-3">
           <h2 class="text-base font-bold text-slate-800">รายงานสรุปบัญชีรายรับ-รายจ่ายเงินห้องเรียน</h2>
           <p id="repHeaderSchool" class="text-xs text-slate-600 mt-0.5">ม.ปลาย ห้อง 9 โรงเรียนเศรษฐบุตรบำเพ็ญ</p>
           <p id="repHeaderPeriod" class="text-[11px] text-slate-400 mt-0.5"></p>
         </div>
 
-        <!-- สรุปยอดแยกหมวดหมู่ -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
           <div class="bg-slate-50 rounded-xl p-2 border border-slate-100">
             <p class="text-[10px] text-slate-500">ยอดยกมา</p>
@@ -253,7 +253,6 @@
           </div>
         </div>
 
-        <!-- สรุปรายรับแยกตามหัวข้อ -->
         <div class="bg-slate-50/70 rounded-xl p-2.5 border border-slate-100">
           <p class="text-[11px] font-semibold text-slate-600 mb-1.5">สรุปรายรับแยกตามประเภทในช่วงเวลานี้</p>
           <div id="repCategoryBreakdown" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-xs">
@@ -261,7 +260,6 @@
           </div>
         </div>
 
-        <!-- ตารางสมุดบัญชีมาตรฐาน (Cash Book) -->
         <div class="overflow-x-auto">
           <table class="w-full text-left border-collapse text-xs">
             <thead>
@@ -279,7 +277,6 @@
           </table>
         </div>
 
-        <!-- ส่วนลงนาม (แสดงชัดตอนพิมพ์ A4) -->
         <div class="grid grid-cols-2 gap-6 pt-8 text-center text-xs text-slate-600">
           <div>
             <p class="mb-6">ลงชื่อ................................................</p>
